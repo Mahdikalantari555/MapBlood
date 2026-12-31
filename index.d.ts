@@ -4,10 +4,11 @@ export interface MapBloodCore {
   visibleTiles(lon: number, lat: number, zoom: number, width: number, height: number): Array<[number, number, number, number]>;
 }
 export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; valid?:ArrayLike<boolean>; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; bounds?:[number,number,number,number]; min?:number; max?:number; }
+export interface GlobeTextureMetadata { width:number; height:number; url:string; }
 export interface COGDEMOptions { url:string; band?:number; maxSize?:number; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; }
 export interface COGDEMMetadata { width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; hillshade:boolean; sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; }
 export interface GlobeOptions { yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
-export interface GlobeView { setElevationGrid(grid:ElevationGrid):{width:number;height:number;bounds:number[];min:number;max:number;renderedCells:number;validVertices:number}; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; render():void; dispose():void; }
+export interface GlobeView { setElevationGrid(grid:ElevationGrid):{width:number;height:number;bounds:number[];min:number;max:number;renderedCells:number;validVertices:number}; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; loadTexture(url:string):Promise<GlobeTextureMetadata>; clearTexture():void; render():void; dispose():void; }
 export interface MapBloodOptions {
   center?: [number, number]; zoom?: number; minZoom?: number; maxZoom?: number;
   tileUrl?: string; attribution?: string; maxTiles?: number; tileFadeDuration?: number;
