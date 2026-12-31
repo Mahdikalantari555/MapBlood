@@ -37,7 +37,7 @@ Four distance-selected terrain mesh LODs are generated for every DEM; projected
 DEM reprojection, tiled streaming, and 2D/3D camera synchronisation remain planned; equirectangular globe imagery textures and hillshade are
 implemented in the current 3D foundation. A vector MVT renderer
 remains outstanding. The CI-enforced gzip budget is **30 KB**; the
-measured JS + WASM payload is **27,286 bytes gzip**
+measured JS + WASM payload is **27,479 bytes gzip**
 (`npm run check:size`, 2026-12-31). Headless-browser smoke verification
 of the demo/Pages build is recorded in TODO.md; full browser
 interaction coverage remains outstanding.
