@@ -262,7 +262,8 @@ test('COG DEM adapter validates options before network or decoder work', async (
   const globe = Object.create(GlobeView.prototype);
   await assert.rejects(() => globe.loadCOGDEM({}), /url is required/);
   await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', band: -1 }), /non-negative/);
-  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);\n  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', scale: 0 }), /scale must be finite/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', scale: 0 }), /scale must be finite/);
 });
 
 
