@@ -22,6 +22,14 @@
     "./vue": {
       "types": "./vue.d.ts",
       "import": "./demo/vue.js"
+    },
+    "./webgpu": {
+      "types": "./webgpu.d.ts",
+      "import": "./demo/webgpu.js"
+    },
+    "./bloodgeo": {
+      "types": "./bloodgeo.d.ts",
+      "import": "./demo/bloodgeo.js"
     }
   },
   "files": [
@@ -38,13 +46,19 @@
     "demo/vue.js",
     "extras.d.ts",
     "react.d.ts",
-    "vue.d.ts"
+    "vue.d.ts",
+    "demo/webgpu.js",
+    "demo/bloodgeo.js",
+    "webgpu.d.ts",
+    "bloodgeo.d.ts",
+    "docs/BLOODGEO.md"
   ],
   "scripts": {
-    "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs",
+    "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs test/webgpu.test.mjs test/bloodgeo.test.mjs",
     "check:size": "node scripts/check-size.mjs",
-    "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node scripts/check-demo.mjs && npm test && npm run check:size",
-    "build:docs": "node scripts/build-docs.mjs"
+    "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node --check demo/webgpu.js && node --check demo/bloodgeo.js && node --check scripts/browser-test.mjs && node scripts/check-demo.mjs && npm test && npm run check:size",
+    "build:docs": "node scripts/build-docs.mjs",
+    "test:browser": "node scripts/browser-test.mjs"
   },
   "engines": {
     "node": ">=20"

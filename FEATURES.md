@@ -69,11 +69,11 @@ The measured size advantage only matters if it survives every release.
 | Feature | Why it attracts | Type | Effort | Release | Status |
 |---|---|---|---|---|---|
 | Hard size budget enforced in CI (stay under ~30 KB gzip) | "12.8 KB" is a claim; a CI gate makes it a guarantee | ⭐ | S | v0.2 | 🔨 |
-| Public, honest benchmark page vs Leaflet/MapLibre (including where they win) | Credibility with the Blood and GIS communities | ⭐ | S | v0.2 | 🔨 |
+| Public, honest benchmark page vs Leaflet/MapLibre (including where they win) | Credibility with the Blood and GIS communities | ⭐ | S | v0.2 | 🔨 `docs/benchmark.html` measures live in-browser; Leaflet/MapLibre only as published size snapshot |
 | Parent-tile fallback + tile fade-in while loading | No blank or popping map during zoom | ○ | S | v0.2 | 🔨 |
 | Predictive tile prefetch in the direction of movement | The "instant" feeling | ○ | M | v0.3 | 🔨 |
 | Offline / PWA tile cache | Real differentiator for field work and poor connectivity; large scope | ⭐ | L | later | ✅ extras (bounded Cache Storage packs; no service worker) |
-| Optional WebGPU renderer | Good headline, little real benefit for us today; do not rush | ○ | L | later | 💭 |
+| Optional WebGPU renderer | Good headline, little real benefit for us today; do not rush | ○ | L | later | 🔨 optional module `demo/webgpu.js` + demo toggle with WebGL fallback; real-GPU verification pending |
 
 ## 3. Developer experience
 
@@ -122,7 +122,7 @@ The moat: nobody else can offer this pair.
 | One Capillary command that emits a ready MapBlood page | Data prepared and displayed with zero user glue code | ⭐ | M | v0.3 | 🔨 |
 | One Blood core, native and web | Same projection/index math in the CLI and the browser; "one core, everywhere" is the Blood-community story. Half exists already | ⭐ | M | v0.3–v0.4 | 🔨 |
 | Publish on bloodpkgs + awesome-blood; live Khuzestan demo | Visibility, not a feature — but everything else is wasted without it | ⭐ | S | after v0.2 | 🔨 |
-| blood-geo / duckblood adapter | Collaborate rather than duplicate, same as Capillary's path | ⭐ | M | v0.4 | 🔨 |
+| blood-geo / duckblood adapter | Collaborate rather than duplicate, same as Capillary's path | ⭐ | M | v0.4 | 🔨 routing adapter `demo/bloodgeo.js` (GeoJSON/GeoJSONSeq/COG/raster PMTiles); vector MVT blocked on MVT decoder, see docs/BLOODGEO.md |
 | Gallery of real examples (sugarcane fields, land-cover change, water stress) | People decide from examples, not feature lists | ⭐ | S–M | every release | 🔨 |
 | Personal-site showcase (replace MapLibre on the author's own site) | The map you are looking at *is* the demo; no better advertisement for a map library | ⭐ | S | v0.2–v0.3 | 🔨 |
 
