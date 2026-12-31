@@ -262,7 +262,7 @@ test('COG DEM adapter validates options before network or decoder work', async (
   const globe = Object.create(GlobeView.prototype);
   await assert.rejects(() => globe.loadCOGDEM({}), /url is required/);
   await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', band: -1 }), /non-negative/);
-  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);\n  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', scale: 0 }), /scale must be finite/);
 });
 
 
@@ -293,7 +293,7 @@ test('Capillary terrain adapter validates and forwards the versioned hand-off', 
   assert.equal(received.url,'https://example.org/cube/dem.tif');
   assert.equal(received.scale,0.1); assert.equal(received.offset,5);
   assert.equal(received.nodata,-9999); assert.equal(received.verticalDatum,'EGM96');
-  assert.equal(received.maxSize,128); assert.equal(result.schemaVersion,'1.0.0');
+  assert.equal(received.maxSize,128); assert.deepEqual(received.expectedBounds,[0,0,1,1]); assert.equal(result.schemaVersion,'1.0.0');
   assert.equal(result.provenance.producer,'Capillary');
 });
 
