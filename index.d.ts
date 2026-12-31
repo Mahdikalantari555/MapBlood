@@ -3,7 +3,10 @@ export interface MapBloodCore {
   unproject(x: number, y: number, zoom: number): [number, number];
   visibleTiles(lon: number, lat: number, zoom: number, width: number, height: number): Array<[number, number, number, number]>;
 }
-export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; bounds?:[number,number,number,number]; min?:number; max?:number; }\nexport interface GlobeOptions { yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }\nexport interface GlobeView { setElevationGrid(grid:ElevationGrid):{width:number;height:number;bounds:number[];min:number;max:number}; render():void; dispose():void; }\nexport interface MapBloodOptions {
+export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; bounds?:[number,number,number,number]; min?:number; max?:number; }
+export interface GlobeOptions { yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
+export interface GlobeView { setElevationGrid(grid:ElevationGrid):{width:number;height:number;bounds:number[];min:number;max:number}; render():void; dispose():void; }
+export interface MapBloodOptions {
   center?: [number, number]; zoom?: number; minZoom?: number; maxZoom?: number;
   tileUrl?: string; attribution?: string; maxTiles?: number; tileFadeDuration?: number;
   syncUrl?: boolean; urlStateKey?: string;
@@ -112,6 +115,7 @@ export declare class MapBlood {
   addRasterLayer(options: RasterLayerOptions): RasterLayerHandle;
   addRasterSeries(options: Omit<RasterLayerOptions, 'url'> & {frames: Array<{date:string;url:string}>}): RasterSeriesHandle;
   addRasterCompare(options: Omit<RasterLayerOptions, 'url'> & {position?:number;before:{url:string;id?:string};after:{url:string;id?:string}}): RasterCompareHandle;
-  createGlobe(canvas:HTMLCanvasElement, options?:GlobeOptions):Promise<GlobeView>;\n  on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
+  createGlobe(canvas:HTMLCanvasElement, options?:GlobeOptions):Promise<GlobeView>;
+  on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
   destroy(): void;
 }
