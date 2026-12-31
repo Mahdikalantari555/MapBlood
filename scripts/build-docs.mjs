@@ -1,0 +1,13 @@
+// Generate the GitHub Pages site in docs/ from the demo sources, so the
+// demo and the published page can never drift apart. GitHub Pages serves
+// main:/docs at https://mapblood.bloodpkgs.org (see docs/CNAME).
+// docs/API.md is hand-written and left untouched by this script.
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
+
+const root = new URL('../', import.meta.url);
+const html = await readFile(new URL('demo/index.html', root), 'utf8');
+await writeFile(new URL('docs/index.html', root), html);
+await copyFile(new URL('demo/mapblood.js', root), new URL('docs/mapblood.js', root));
+await copyFile(new URL('demo/core.wasm', root), new URL('docs/core.wasm', root));
+await writeFile(new URL('docs/CNAME', root), 'mapblood.bloodpkgs.org\n');
+console.log('docs/ regenerated from demo/ (index.html, mapblood.js, core.wasm, CNAME)');

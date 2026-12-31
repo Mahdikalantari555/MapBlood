@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MapBlood — demo</title>
+<title>MapBlood — a light Earth-observation web map</title>
+<meta name="description" content="MapBlood: a small WebGL map engine for Earth observation — Blood/WebAssembly core, COG, PMTiles, STAC, WMS/WMTS and CapillaryCube time series.">
 <style>
   html,body{margin:0;height:100%;background:#14171c;font:14px system-ui,sans-serif}
   #map{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -25,6 +26,10 @@
   .badge{position:absolute;left:12px;bottom:12px;color:#eee;z-index:2;
          background:rgba(20,23,28,.8);padding:8px 12px;border-radius:8px;line-height:1.5}
   .badge b{color:#ff5a66}
+  .about{position:absolute;right:12px;bottom:44px;z-index:3;width:min(330px,calc(100% - 24px));background:#171b22ed;color:#edf2f7;border:1px solid #39414d;border-radius:12px;padding:14px 16px;line-height:1.55;backdrop-filter:blur(12px)}
+  .about h1{font-size:19px;margin:0 24px 4px 0}.about h1 b{color:#ff5a66}.about p{margin:6px 0;color:#c4cfdb;font-size:13px}
+  .about ul{margin:8px 0;padding-left:17px;color:#c4cfdb;font-size:13px}.about a{color:#9fe6c6}
+  .about .close{position:absolute;top:8px;right:8px;padding:2px 9px}
   #popup{position:absolute;z-index:3;background:#fff;color:#111;border-radius:8px;
          padding:10px 14px;box-shadow:0 4px 18px rgba(0,0,0,.4);display:none;max-width:240px}
 </style>
@@ -35,7 +40,7 @@
   <button id="sat" class="on">Satellite</button>
   <button id="osm">Streets</button>
 </div>
-<div class="badge"><b>MapBlood</b> v0.2 — Blood core in WebAssembly + WebGL<br>
+<div class="badge"><b>MapBlood</b> v0.3 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
 <div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button></div>
 <section class="tools" aria-label="Earth observation tools">
@@ -59,6 +64,30 @@
     <label>Swipe position<input id="comparePosition" type="range" min="0" max="100" value="50"></label>
     <button id="loadCompare">Load comparison</button>
   </details>
+  <details><summary>RGB band composite (COG)</summary>
+    <label>COG URL<input id="rgbUrl" type="url" placeholder="https://…/scene.tif"></label>
+    <div class="pair"><label>Bands R,G,B<input id="rgbBands" type="text" value="0,1,2"></label><label>Gamma<input id="rgbGamma" type="number" min="0.1" step="0.1" value="1"></label></div>
+    <label>Per-band ranges (optional, e.g. 0-3000,0-3000,0-3000)<input id="rgbRanges" type="text" placeholder="auto-stretch per band"></label>
+    <div class="pair"><label>Mask band (SCL)<input id="rgbMaskBand" type="number" min="0" placeholder="optional"></label><label>Opacity<input id="rgbOpacity" type="number" min="0" max="1" step="0.1" value="1"></label></div>
+    <button id="loadRgb">Load RGB composite</button><button id="toggleRgbMask">Toggle cloud mask</button>
+    <small>True colour, false colour (NIR/red/green) or any three bands, each with its own display stretch.</small>
+  </details>
+  <details><summary>CapillaryCube time series</summary>
+    <label>Manifest URL<input id="cubeUrl" type="url" placeholder="https://…/cube.json"></label>
+    <label>…or paste manifest JSON<textarea id="cubeJson" rows="4" placeholder='{"variable":"cwc","units":"kg/m2","valueRange":[0,1.5],"mask":{"band":1,"values":[4,5]},"frames":[{"date":"2026-05-01","url":"https://…/may.tif"}]}'></textarea></label>
+    <button id="loadCube">Load CapillaryCube</button>
+    <label>Selected date<input id="cubeDate" type="range" min="0" max="0" value="0"></label><small id="cubeLabel">No cube loaded</small>
+    <small>One variable, date-indexed COG frames, optional SCL mask and uncertainty COG beside the value layer.</small>
+  </details>
+  <details><summary>WMS / WMTS basemap</summary>
+    <label>WMS endpoint<input id="wmsUrl" type="url" value="https://ows.terrestris.de/osm/service"></label>
+    <div class="pair"><label>Layers<input id="wmsLayers" type="text" value="OSM-WMS"></label><label>Version<select id="wmsVersion"><option>1.3.0</option><option>1.1.1</option></select></label></div>
+    <button id="loadWms">Use WMS basemap</button>
+    <label>WMTS template or KVP endpoint<input id="wmtsUrl" type="url" value="https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/tile/1.0.0/World_Imagery/default/default028mm/{z}/{y}/{x}.jpg"></label>
+    <div class="pair"><label>Layer (KVP only)<input id="wmtsLayer" type="text" placeholder="layer name"></label><label>Tile matrix set<input id="wmtsMatrixSet" type="text" value="WebMercatorQuad"></label></div>
+    <button id="loadWmts">Use WMTS basemap</button>
+    <small>Free, keyless example services prefilled. WMS GetMap in EPSG:3857; WMTS RESTful template or KVP GetTile.</small>
+  </details>
   <details><summary>PMTiles raster archive</summary>
     <label>Archive URL<input id="pmtilesUrl" type="url" placeholder="https://…/imagery.pmtiles"></label>
     <button id="loadPmtiles">Use PMTiles basemap</button><small>Raster PNG/JPEG/WebP archives with HTTP range and CORS support.</small>
@@ -73,9 +102,30 @@
   </details>
   <div id="toolStatus" class="tool-status" role="status"></div>
 </section>
+<aside class="about" id="about">
+  <button class="close" id="aboutClose" aria-label="Close introduction">×</button>
+  <h1><b>MapBlood</b></h1>
+  <p>A light WebGL map engine built for Earth observation: a Blood core compiled to WebAssembly owns the projection and tile math, and scientific rasters are first-class layers — not an afterthought.</p>
+  <ul>
+    <li>Direct COG reading over HTTP range requests, RGB band composites, SCL cloud-mask toggle</li>
+    <li>Date-indexed time series and CapillaryCube manifests, with an uncertainty layer beside the values</li>
+    <li>Raster PMTiles, STAC search, WMS/WMTS basemaps, swipe comparison, pixel inspection</li>
+    <li>Dependency-free core renderer; COG/PMTiles adapters load optional packages only when used</li>
+  </ul>
+  <p>Try the tools panel on the left, or read the <a href="https://github.com/Mahdikalantari555/MapBlood">source and API docs on GitHub</a>. Basemap imagery: Esri World Imagery / © OpenStreetMap contributors.</p>
+</aside>
 <div class="scale" id="scale"></div><div class="status" id="status" role="status">Loading map…</div>
 <div class="attr" id="attr"></div>
 <div id="popup"></div>
+<!-- Optional adapter dependencies for plain browser pages. The core
+     renderer needs neither; COG (geotiff) and PMTiles (pmtiles) load
+     lazily through this import map. Pinned to the package.json ranges. -->
+<script type="importmap">
+{"imports":{
+  "geotiff":"https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm",
+  "pmtiles":"https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm"
+}}
+</script>
 <script type="module">
 let tileError = false;
 addEventListener('error', e => { document.getElementById('size').textContent = 'ERR ' + e.message; });
@@ -114,7 +164,7 @@ document.getElementById('export').onclick = async () => {
   try { const blob = await map.exportImage(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='mapblood-view.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); say('Map canvas exported'); }
   catch (e) { say(`Export failed: ${e.message}`); }
 };
-let activeSeries = null, activeCompare = null, activeCog = null, activeUncertainty = null, cloudMaskEnabled = true;
+let activeSeries = null, activeCompare = null, activeCog = null, activeUncertainty = null, activeRgb = null, activeCube = null, cloudMaskEnabled = true, rgbMaskEnabled = true;
 document.getElementById('loadCog').onclick = async () => {
   try {
     const valueMin=document.getElementById('cogMin').value, valueMax=document.getElementById('cogMax').value;
@@ -178,6 +228,63 @@ document.getElementById('loadStac').onclick = async () => {
   catch(e) { say(`STAC asset error: ${e.message}`); }
 };
 
+
+document.getElementById('aboutClose').onclick = () => { document.getElementById('about').hidden = true; };
+document.getElementById('loadRgb').onclick = async () => {
+  try {
+    const bands=document.getElementById('rgbBands').value.split(',').map(v=>Number(v.trim()));
+    const rangesText=document.getElementById('rgbRanges').value.trim();
+    const rangeNums=rangesText?(rangesText.match(/-?\d*\.?\d+(?:e-?\d+)?/gi)||[]).map(Number):[];
+    const ranges=rangesText?[[rangeNums[0],rangeNums[1]],[rangeNums[2],rangeNums[3]],[rangeNums[4],rangeNums[5]]]:undefined;
+    const maskText=document.getElementById('rgbMaskBand').value;
+    if(activeRgb) activeRgb.remove();
+    activeRgb=await map.addCOGRGB({url:document.getElementById('rgbUrl').value,bands,ranges,
+      gamma:Number(document.getElementById('rgbGamma').value),
+      maskBand:maskText===''?undefined:Number(maskText),
+      opacity:Number(document.getElementById('rgbOpacity').value)});
+    rgbMaskEnabled=true;
+    say(`RGB composite loaded · bands ${activeRgb.metadata.bands.join(',')} · ${activeRgb.metadata.crs}`);
+  } catch(e) { say(`RGB error: ${e.message}`); }
+};
+document.getElementById('toggleRgbMask').onclick = async () => {
+  try { if(!activeRgb)throw new Error('Load an RGB composite with an SCL mask band first');rgbMaskEnabled=!rgbMaskEnabled;await activeRgb.setMaskEnabled(rgbMaskEnabled);say(`Cloud/SCL mask ${rgbMaskEnabled?'enabled':'disabled'}`); }
+  catch(e) { say(`Mask error: ${e.message}`); }
+};
+document.getElementById('loadCube').onclick = async () => {
+  try {
+    const json=document.getElementById('cubeJson').value.trim();
+    const manifest=json?JSON.parse(json):document.getElementById('cubeUrl').value;
+    if(!manifest)throw new Error('Give a manifest URL or paste manifest JSON');
+    if(activeCube) activeCube.remove();
+    activeCube=await map.addCapillaryCube(manifest);
+    const slider=document.getElementById('cubeDate');slider.min=0;slider.max=activeCube.dates.length-1;slider.value=0;
+    document.getElementById('cubeLabel').textContent=`${activeCube.variable} · ${activeCube.dates[0]}`;
+    say(`CapillaryCube loaded · ${activeCube.variable} · ${activeCube.dates.length} dates`);
+  } catch(e) { say(`CapillaryCube error: ${e.message}`); }
+};
+document.getElementById('cubeDate').oninput = async e => {
+  if(!activeCube)return; const date=activeCube.dates[Number(e.target.value)];
+  try { await activeCube.setDate(date);document.getElementById('cubeLabel').textContent=`${activeCube.variable} · ${date}`; } catch(err) { say(err.message); }
+};
+document.getElementById('loadWms').onclick = () => {
+  try {
+    map.setWMS({url:document.getElementById('wmsUrl').value,layers:document.getElementById('wmsLayers').value,
+      version:document.getElementById('wmsVersion').value,attribution:'WMS service'});
+    document.getElementById('attr').textContent=map.attribution;
+    sat.classList.remove('on');osm.classList.remove('on');
+    say('WMS basemap active');
+  } catch(e) { say(`WMS error: ${e.message}`); }
+};
+document.getElementById('loadWmts').onclick = () => {
+  try {
+    map.setWMTS({url:document.getElementById('wmtsUrl').value,layer:document.getElementById('wmtsLayer').value||undefined,
+      tileMatrixSet:document.getElementById('wmtsMatrixSet').value,attribution:'WMTS service'});
+    document.getElementById('attr').textContent=map.attribution;
+    sat.classList.remove('on');osm.classList.remove('on');
+    say('WMTS basemap active');
+  } catch(e) { say(`WMTS error: ${e.message}`); }
+};
+
 document.getElementById('zoomIn').onclick = () => map.zoomIn();
 document.getElementById('zoomOut').onclick = () => map.zoomOut();
 document.getElementById('reset').onclick = () => map.resetView();
@@ -207,7 +314,7 @@ const [js, wasm] = await Promise.all([
   fetch('./core.wasm').then(r => r.arrayBuffer()),
 ]);
 document.getElementById('size').textContent =
-  `library ${(js.byteLength/1024).toFixed(1)} KB JS + ${(wasm.byteLength/1024).toFixed(1)} KB Blood/Wasm, zero dependencies`;
+  `core ${(js.byteLength/1024).toFixed(1)} KB JS + ${(wasm.byteLength/1024).toFixed(1)} KB Blood/Wasm, dependency-free core; COG/PMTiles adapters load optional geotiff/pmtiles`;
 setInterval(() => {
   const ready = [...map.tiles.values()].filter(t => t.ready).length;
   document.getElementById('attr').textContent =

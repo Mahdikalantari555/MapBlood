@@ -24,7 +24,8 @@
   "scripts": {
     "test": "node test/core.test.mjs && node --test test/api.test.mjs",
     "check:size": "node scripts/check-size.mjs",
-    "check": "node --check demo/mapblood.js && node scripts/check-demo.mjs && npm test && npm run check:size"
+    "check": "node --check demo/mapblood.js && node scripts/check-demo.mjs && npm test && npm run check:size",
+    "build:docs": "node scripts/build-docs.mjs"
   },
   "engines": {
     "node": ">=20"
