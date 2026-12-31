@@ -874,11 +874,18 @@ export class MapBlood {
   async createGlobe(canvas, options = {}) {
     if (this.destroyed) throw new Error('map has been destroyed');
     const { GlobeView } = await import('./globe.js');
-    return new GlobeView(canvas, options);
+    const globe = new GlobeView(canvas, options);
+    this.globes ??= new Set();
+    this.globes.add(globe);
+    const dispose = globe.dispose.bind(globe);
+    globe.dispose = () => { dispose(); this.globes.delete(globe); };
+    return globe;
   }
 
   destroy() {
     this.destroyed = true;
+    for (const globe of this.globes ?? []) globe.dispose();
+    this.globes?.clear();
     if (this.raf != null) cancelAnimationFrame(this.raf);
     this.abortController?.abort();
     this.resizeObserver?.disconnect();
