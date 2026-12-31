@@ -1,6 +1,6 @@
 {
   "name": "mapblood",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A lightweight Earth-observation WebGL map engine with COG, PMTiles and STAC support",
   "type": "module",
   "main": "./demo/mapblood.js",
