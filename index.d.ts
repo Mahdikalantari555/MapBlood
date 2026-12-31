@@ -13,7 +13,54 @@ export interface MapBloodOptions {
 export interface RasterLayerOptions {
   id?: string; url: string; bounds: [number, number, number, number]; opacity?: number;
   valueRange?: [number, number]; colors?: [[number,number,number],[number,number,number],[number,number,number]];
+  /** Render the image's own RGB channels instead of a single-band colour ramp. */
+  rgb?: boolean;
   onError?: (error: Error) => void;
+}
+export interface WMSOptions {
+  url: string; layers: string; version?: '1.3.0' | '1.1.1'; format?: string;
+  transparent?: boolean; styles?: string; tileSize?: number;
+  params?: Record<string, string | number>; attribution?: string;
+}
+export interface WMTSOptions {
+  /** RESTful template with {z}/{x}/{y} (or {TileMatrix}/{TileCol}/{TileRow}), or a KVP endpoint. */
+  url: string; layer?: string; tileMatrixSet?: string; style?: string;
+  format?: string; version?: string; params?: Record<string, string | number>;
+  attribution?: string;
+}
+export interface COGRGBOptions {
+  url: string; bands?: [number, number, number];
+  ranges?: Array<[number, number] | null>; valueRanges?: Array<[number, number] | null>;
+  gamma?: number; maskBand?: number; maskValues?: number[];
+  maxSize?: number; opacity?: number; id?: string; date?: string;
+  onError?: (error: Error) => void;
+}
+export interface COGRGBLayerHandle extends RasterLayerHandle {
+  kind: 'rgb-composite';
+  metadata: {width:number;height:number;previewWidth:number;previewHeight:number;bands:number[];
+    ranges:Array<[number,number]>;gamma:number;maskBand:number|null;maskValues:number[]|null;
+    bounds:number[];crs:string};
+  inspect(lon:number,lat:number): {id:string;lon:number;lat:number;bands:number[];values:number[];
+    maskValue:number|null;date:string|null} | null;
+  setMaskEnabled(enabled:boolean): Promise<boolean>;
+}
+export interface CapillaryCubeManifest {
+  variable: string; units?: string; band?: number; valueRange?: [number, number];
+  mask?: {band?: number; values?: number[]}; scl?: {band?: number; values?: number[]};
+  maskBand?: number; maskValues?: number[];
+  uncertainty?: string | {url: string; band?: number; valueRange?: [number, number]};
+  uncertaintyUrl?: string; uncertaintyRange?: [number, number];
+  frames: Array<{date: string; url: string; uncertaintyUrl?: string}>;
+  attribution?: string; bounds?: [number, number, number, number];
+}
+export interface CapillaryCubeHandle {
+  id: string; variable: string; units: string | null; dates: string[]; readonly date: string;
+  manifest: Record<string, unknown>;
+  setDate(date: string): Promise<string>; setOpacity(value: number): void;
+  setMaskEnabled(enabled: boolean): Promise<boolean>;
+  inspect(lon:number,lat:number): ({value:number;variable:string;units:string|null;
+    uncertainty:number|null} & Record<string, unknown>) | null;
+  remove(): void;
 }
 export interface RasterLayerHandle {
   id: string; setOpacity(value: number): void; setUrl(url: string): void;
@@ -34,6 +81,10 @@ export interface GeoJSONFeature {
 }
 export declare function loadCore(url: string | URL): Promise<MapBloodCore>;
 export declare function utmToLonLat(easting:number,northing:number,zone:number,northernHemisphere?:boolean):[number,number];
+export declare function buildWmsTileUrl(options: WMSOptions, z:number, x:number, y:number): string;
+export declare function buildWmtsTileUrl(options: WMTSOptions, z:number, x:number, y:number): string;
+export declare function validateRgbBands(bands?: number[], ranges?: Array<[number,number]|null>): {bands:number[];ranges?:Array<[number,number]|null>};
+export declare function parseCapillaryCube(manifest: CapillaryCubeManifest, baseUrl?: string): Record<string, unknown> & {variable:string;frames:Array<{date:string;url:string;uncertaintyUrl?:string}>};
 export declare class MapBlood {
   constructor(canvas: HTMLCanvasElement, core: MapBloodCore, options?: MapBloodOptions);
   center: [number, number]; zoom: number; attribution: string;
@@ -42,9 +93,13 @@ export declare class MapBlood {
   zoomIn(): this; zoomOut(): this; resetView(): this;
   setTileUrl(url: string, attribution?: string): void;
   setPMTiles(url: string, options?: {attribution?:string}): Promise<{metadata:Record<string,unknown>;archive:unknown}>;
+  setWMS(options: WMSOptions): this;
+  setWMTS(options: WMTSOptions): this;
   restoreUrlState(): boolean;
   exportImage(options?: {type?:'image/png'|'image/jpeg'|'image/webp';quality?:number}): Promise<Blob>;
   addCOGLayer(options: COGOptions): Promise<COGLayerHandle>;
+  addCOGRGB(options: COGRGBOptions): Promise<COGRGBLayerHandle>;
+  addCapillaryCube(manifest: CapillaryCubeManifest | string, options?: {id?:string;baseUrl?:string;maxSize?:number;opacity?:number;uncertainty?:boolean;uncertaintyOpacity?:number;colors?:RasterLayerOptions['colors'];onError?:(error:Error)=>void}): Promise<CapillaryCubeHandle>;
   addUncertaintyLayer(options: COGOptions): Promise<COGLayerHandle>;
   addCOGSeries(options: Omit<COGOptions,'url'> & {id?:string;frames:Array<{date:string;url:string;band?:number;valueRange?:[number,number]}>}): Promise<COGSeriesHandle>;
   addCOGCompare(options: Omit<COGOptions,'url'> & {before:COGOptions;after:COGOptions;position?:number}): Promise<COGCompareHandle>;

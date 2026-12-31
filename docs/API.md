@@ -4,6 +4,27 @@
 
 `loadCore(url)` fetches and instantiates the WebAssembly module and returns an object implementing `project`, `unproject`, and `visibleTiles`. The URL must be reachable from the page origin and the server must serve the WASM file with a compatible MIME type.
 
+## Optional adapter dependencies
+
+The core renderer is dependency-free. The COG adapters lazily import the
+optional `geotiff` package and `setPMTiles` lazily imports `pmtiles`.
+With npm/a bundler, install them (`npm install geotiff pmtiles`). In a
+plain browser page, resolve the bare specifiers with an import map
+before the module script (pinned, free, keyless CDN builds):
+
+```html
+<script type="importmap">
+{"imports":{
+  "geotiff":"https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm",
+  "pmtiles":"https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm"
+}}
+</script>
+```
+
+If an adapter dependency cannot be loaded, the call rejects with an
+error naming the missing package and both ways to provide it; the base
+map keeps working.
+
 ## Creating a map
 
 ```js
@@ -34,12 +55,12 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `resetView()` | Restore the initial centre and zoom. |
 | `setTileUrl(template, attribution?)` | Change raster source and clear cached textures without removing overlays. |
 | `setPMTiles(url, options?)` | Read raster tiles from a remote PMTiles archive using HTTP range requests. |
+| `setWMS(options)` | Use a WMS 1.3.0/1.1.1 GetMap service (EPSG:3857) as the basemap. |
+| `setWMTS(options)` | Use a WMTS RESTful template or KVP GetTile service as the basemap. |
+| `addCOGRGB(options)` | Render a three-band RGB composite from one COG, with per-band display stretches. |
+| `addCapillaryCube(manifest, options?)` | Load a CapillaryCube manifest: date-indexed COG frames, optional SCL mask and uncertainty layer. |
 | `addCOGLayer(options)` | Read a COG band over HTTP range requests and render a bounded preview. |
 | `addUncertaintyLayer(options)` | Render a COG uncertainty band with a low-to-high green/yellow/red ramp. |
-| `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
-| `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
-| `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
-| `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
 | `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
 | `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
 | `searchSTAC(endpoint, query)` / `addSTACItem(item)` | Search a STAC API and display a GeoTIFF asset. |
@@ -127,7 +148,7 @@ MapBlood does not impose marker visuals. HTML markers are ordinary DOM elements 
 
 ## Direct Cloud Optimized GeoTIFF (COG)
 
-`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support includes EPSG:4326, EPSG:3857 and WGS84 UTM zones (EPSG:32601–32660 / 32701–32760). Other projected CRSs must be reprojected before loading. Reproject other CRSs before loading. An optional `maskBand` and `maskValues` apply a categorical validity mask (default clear SCL classes: 2, 4, 5, 6, 7); `setMaskEnabled()` toggles that mask without rereading the COG. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
+`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support includes EPSG:4326, EPSG:3857 and WGS84 UTM zones (EPSG:32601–32660 / 32701–32760). Other projected CRSs must be reprojected before loading. An optional `maskBand` and `maskValues` apply a categorical validity mask (default clear SCL classes: 2, 4, 5, 6, 7); `setMaskEnabled()` toggles that mask without rereading the COG. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
 
 ```js
 const cwc = await map.addCOGLayer({
@@ -139,11 +160,86 @@ await cwc.setMaskEnabled(false);
 await cwc.setMaskEnabled(true);
 const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
 // { count, min, max, mean, standardDeviation, band, approximate: true }
-const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
-// { count, min, max, mean, standardDeviation, band, approximate: true }
-const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
-// { count, min, max, mean, standardDeviation, band, approximate: true }
 ```
+
+## RGB band composites
+
+`addCOGRGB` renders three bands of one COG as an RGB composite (true
+colour, false-colour NIR/red/green, SWIR combinations, …). Each band
+gets its own display stretch: pass `ranges: [[min,max], …]` per band
+(`null` entries auto-stretch from the preview data), plus an optional
+`gamma`. An SCL-style `maskBand`/`maskValues` pair works as in
+`addCOGLayer`, including `setMaskEnabled()`. `inspect(lon, lat)`
+returns the three source band values at a point.
+
+```js
+const falseColour = await map.addCOGRGB({
+  id: 'false-colour', url: 'https://example.org/scene.tif',
+  bands: [3, 2, 1],                       // NIR, red, green (0-based)
+  ranges: [[0, 4000], [0, 3000], [0, 3000]],
+  gamma: 1.1, maskBand: 4, maskValues: [4, 5], opacity: 0.95
+});
+console.log(falseColour.metadata, falseColour.inspect(48.28, 31.03));
+```
+
+`addRasterLayer` also accepts `rgb: true` to display a pre-rendered
+image's own RGB channels instead of interpreting its red channel as a
+single-band value.
+
+## CapillaryCube manifests
+
+`addCapillaryCube` consumes the manifest Capillary emits for one
+variable: date-indexed COG frames, an optional SCL mask band and an
+optional uncertainty COG rendered beside the value layer. Pass the
+parsed object or a manifest URL; relative frame URLs resolve against
+the manifest URL. The returned handle exposes `variable`, `units`,
+`dates`, `date`, `setDate()`, `setOpacity()`, `setMaskEnabled()`,
+`inspect()` (value plus uncertainty at a point) and `remove()`.
+
+```json
+{
+  "variable": "cwc", "units": "kg/m2", "band": 0, "valueRange": [0, 1.5],
+  "mask": { "band": 1, "values": [4, 5] },
+  "uncertainty": { "url": "cwc-uncertainty.tif", "valueRange": [0, 0.4] },
+  "frames": [
+    { "date": "2026-05-01", "url": "cwc-2026-05-01.tif" },
+    { "date": "2026-06-01", "url": "cwc-2026-06-01.tif",
+      "uncertaintyUrl": "cwc-uncertainty-2026-06-01.tif" }
+  ]
+}
+```
+
+```js
+const cube = await map.addCapillaryCube('https://example.org/cube/cwc.json');
+await cube.setDate('2026-06-01');
+console.log(cube.inspect(48.28, 31.03)); // { value, uncertainty, variable, units, … }
+```
+
+Per-frame `uncertaintyUrl` wins over the manifest-level uncertainty
+COG; pass `{ uncertainty: false }` to hide the uncertainty layer.
+`parseCapillaryCube(manifest, baseUrl?)` validates and normalises a
+manifest without loading anything.
+
+## WMS and WMTS basemaps
+
+`setWMS` tiles a WMS GetMap service in EPSG:3857. Both WMS 1.3.0
+(`CRS=`) and 1.1.1 (`SRS=`) are supported; extra vendor parameters go
+in `params`. `setWMTS` accepts either a RESTful template containing
+`{z}/{x}/{y}` (or `{TileMatrix}/{TileCol}/{TileRow}`) placeholders, or
+a KVP endpoint with `layer` and `tileMatrixSet`. The pure URL builders
+`buildWmsTileUrl(options, z, x, y)` and `buildWmtsTileUrl(...)` are
+exported for testing and custom tile pipelines.
+
+```js
+map.setWMS({ url: 'https://ows.terrestris.de/osm/service', layers: 'OSM-WMS',
+             version: '1.3.0', attribution: '© OpenStreetMap contributors' });
+map.setWMTS({ url: 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/tile/1.0.0/World_Imagery/default/default028mm/{z}/{y}/{x}.jpg',
+              attribution: 'Esri World Imagery' });
+map.setWMTS({ url: 'https://example.org/wmts', layer: 'imagery',
+              tileMatrixSet: 'WebMercatorQuad' });
+```
+
+Cross-origin WMS/WMTS servers must allow CORS for WebGL texture use.
 
 ## PMTiles
 
@@ -181,7 +277,8 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 - Feature hit-testing currently targets point geometries.
 - Tile requests are cached in memory; this is not an offline cache.
 - Parent-tile fallback is a visual loading fallback, not a substitute for failed source coverage at every zoom.
-- COG previews currently support EPSG:4326 and EPSG:3857; tiled multiresolution streaming and authenticated signed-URL refresh are pending.
+- COG previews support EPSG:4326, EPSG:3857 and WGS84 UTM at bounded resolution; tiled multiresolution streaming and authenticated signed-URL refresh are pending.
+- WMS tiling is EPSG:3857 only; WMTS assumes a Web-Mercator tile matrix set whose matrix ids are the zoom levels.
 - PMTiles currently supports raster PNG/JPEG/WebP archives only; MVT decoding is pending.
 - Zonal statistics are approximate over the bounded preview grid.
 - Vector styling, labels, terrain and full browser integration tests are not implemented yet.

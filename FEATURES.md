@@ -24,11 +24,17 @@ remains responsible for Web-Mercator projection and visible-tile math.
 The JS host also exposes pre-rendered raster overlays, direct COG band
 previews via HTTP range requests (EPSG:4326, EPSG:3857 and WGS84 UTM),
 date-indexed COG series, swipe comparison, pixel inspection, approximate
-zonal statistics, raster PMTiles and STAC search/asset loading. A full
-Capillary cube adapter and vector MVT renderer remain outstanding.
-The CI-enforced gzip budget is **30 KB**; the latest measured JS + WASM
-payload is **pending CI measurement for v0.3**. Browser-level interaction and raster rendering
-tests remain outstanding.
+zonal statistics, raster PMTiles, STAC search/asset loading, WMS
+1.3.0/1.1.1 and WMTS basemaps, three-band RGB composites with per-band
+stretches, and a CapillaryCube manifest adapter (variable, date-indexed
+frames, SCL mask, uncertainty layer). The demo resolves the optional
+`geotiff`/`pmtiles` adapter dependencies through a pinned CDN import
+map; the core renderer stays dependency-free. A vector MVT renderer
+remains outstanding. The CI-enforced gzip budget is **30 KB**; the
+measured JS + WASM payload is **27,286 bytes gzip**
+(`npm run check:size`, 2026-12-31). Headless-browser smoke verification
+of the demo/Pages build is recorded in TODO.md; full browser
+interaction coverage remains outstanding.
 
 ---
 
@@ -40,11 +46,11 @@ every EO project currently hand-rolls them.
 | Feature | Why it attracts | Type | Effort | Release | Status |
 |---|---|---|---|---|---|
 | Raster index layer with colour ramp (NDVI/CWC/CCC, adjustable opacity) | The single most-wanted EO map layer, missing from both incumbents | ⭐ | M | v0.3 | ✅ |
-| Time slider over a multi-date Capillary cube | Drag the date, watch the field change; the demo that introduces the project by itself | ⭐ | M | v0.3 | 🔨 (COG date series API shipped; Capillary UI adapter pending) |
+| Time slider over a multi-date Capillary cube | Drag the date, watch the field change; the demo that introduces the project by itself | ⭐ | M | v0.3 | ✅ (`addCapillaryCube` manifest adapter + demo slider) |
 | Before/after swipe comparison | Most legible way to show land-cover change and crop stress | ⭐ | S | v0.3 | ✅ |
 | Pixel inspector (real index value + date + coordinates on click) | Shows data, not just colours; researchers trust what they can read | ⭐ | S–M | v0.3 | ✅ (COG handle API; click UI pending) |
-| Uncertainty layer beside the value layer | Calibrated uncertainty as a map product; no map library has it | ⭐ | S (data from Capillary) | v0.3–v0.4 | 🔨 |
-| Cloud-mask toggle; band-combination presets (false colour, SWIR, …) | The shared language of remote-sensing users | ⭐ | M | v0.4 | 🔨 |
+| Uncertainty layer beside the value layer | Calibrated uncertainty as a map product; no map library has it | ⭐ | S (data from Capillary) | v0.3–v0.4 | ✅ (uncertainty COG in CapillaryCube manifests + standalone layer) |
+| Cloud-mask toggle; band-combination presets (false colour, SWIR, …) | The shared language of remote-sensing users | ⭐ | M | v0.4 | ✅ mask toggle + `addCOGRGB` three-band composite with per-band ranges; named presets pending |
 | Spectral profile of the clicked pixel (small band-reflectance chart) | Delights researchers; irrelevant to general users | ⭐ | M | later | 💭 |
 | STAC search from inside the map (draw a box, find scenes) | Direct bridge from Capillary discovery to MapBlood display | ⭐ | M | v0.4 | 🔨 (bbox/date search + COG asset load implemented; draw-box UI pending) |
 
@@ -82,7 +88,7 @@ The reason anyone actually installs it.
 | PMTiles (whole map in one file, no server) | Matches Blood's single-file philosophy | ⭐ | M | v0.4 | 🔨 (raster archive adapter implemented; vector MVT pending) |
 | Vector tiles (MVT) + minimal style spec + labels | Biggest cost in the project and MapLibre's home ground; rushing it abandons the differentiator, skipping it forever caps the claim | ○ | L | v0.4+ | 🔨 |
 | GeoJSON point clustering and heatmap | Baseline expectation of every Leaflet user | ○ | M | v0.3 | 🔨 |
-| WMS/WMTS layers; CSV points on the map | Matters for institutional and research data, especially Iranian agencies | ○ | S–M | v0.3–v0.4 | 🔨 |
+| WMS/WMTS layers; CSV points on the map | Matters for institutional and research data, especially Iranian agencies | ○ | S–M | v0.3–v0.4 | ✅ WMS 1.3.0/1.1.1 + WMTS basemaps; CSV points pending |
 | Draw/edit shapes; distance and area measurement | Standard fieldwork tooling | ○ | M | later | 💭 |
 | Zonal statistics over a drawn polygon via Capillary | Draw on a field, get its NDVI time series — no longer a map, a decision tool | ⭐ | M–L | v0.4 | 🔨 |
 
@@ -147,7 +153,7 @@ Minimum capabilities for the replacement, with current status:
 | 3 | GeoJSON layer with markers/popups | ✅ popups in v0.1; HTML markers in v0.2 |
 | 4 | Reset-camera button and zoom controls | 🔨 v0.2 (standard controls) |
 | 5 | Full theming to match the site's dark glass/mint design language | 🔨 v0.2 (controls/markers must be styleable, no baked-in look) |
-| 6 | Zero dependencies, light (12.8 KB gzip prototype vs ~269 KB MapLibre) | ✅ measured; guarded by the size-budget CI |
+| 6 | Dependency-free core, light (27,286 B gzip JS+WASM measured 2026-12-31; COG/PMTiles adapters optional) | ✅ measured; guarded by the size-budget CI |
 | 7 | All external APIs free and keyless, working on any network | ✅ by tile-source choice; keep it a hard rule for the demo |
 | 8 | Clean fallback when tiles are unavailable | 🔨 v0.2 (parent-tile fallback + fade-in; no broken/blank panel) |
 
@@ -178,12 +184,13 @@ swap.
 - **v0.3 — EO differentiator:** pre-rendered overlays, direct COG preview/range loading, raster PMTiles,
   STAC search, COG time series, swipe comparison, pixel inspection,
   approximate zonal stats, URL state and canvas export are implemented.
-  Remaining: tiled multiresolution COG streaming, Capillary cube adapter,
-  uncertainty conventions, MVT/vector styling, clustering/heatmap, RTL and
-  browser integration coverage.
-- **v0.4 — deeper data:** direct COG windows, PMTiles, STAC-in-map,
-  zonal statistics, declarative JSON spec, WMS/WMTS, blood-geo adapter,
-  first MVT + labels if the EO core is solid.
+  Remaining: tiled multiresolution COG streaming, MVT/vector styling,
+  clustering/heatmap, RTL and full browser integration coverage.
+  (CapillaryCube manifest adapter, WMS/WMTS and RGB composites landed
+  in the same v0.3 line; see decision log.)
+- **v0.4 — deeper data:** direct COG windows, declarative JSON spec,
+  blood-geo adapter, first MVT + labels if the EO core is solid.
+  (PMTiles, STAC-in-map, zonal statistics and WMS/WMTS landed in v0.3.)
 - **Later:** WebGPU renderer, terrain/3D, offline tile packs, spectral
   profiles, draw/edit, framework wrappers.
 
@@ -191,8 +198,10 @@ swap.
 
 - Beating MapLibre at street-map styling, labels or 3D.
 - A plugin ecosystem before the core API is stable.
-- Any feature that breaks the size budget or adds a runtime dependency
-  without an explicit decision recorded here.
+- Any feature that breaks the size budget or adds a core runtime
+  dependency without an explicit decision recorded here. (Recorded
+  decision: COG/PMTiles adapters lazily load optional `geotiff` /
+  `pmtiles` packages; the core renderer imports neither.)
 
 ## Decision log
 
@@ -212,3 +221,10 @@ swap.
   comparison, approximate zonal statistics, URL state, export and demo
   controls added. Browser integration, Capillary adapter and vector MVT
   support remain unverified or incomplete.
+- 2026-12-31 — Plain-browser adapter loading fixed with a pinned CDN
+  import map (`geotiff@2.1.3`, `pmtiles@4.3.0`) and a clear
+  missing-dependency error; WMS 1.3.0/1.1.1 + WMTS basemaps,
+  `addCOGRGB` three-band composites and the `addCapillaryCube` manifest
+  adapter implemented with demo controls and unit tests. GitHub Pages
+  site generated into `docs/` (`scripts/build-docs.mjs`, CNAME
+  mapblood.bloodpkgs.org). Measured core payload 27,286 bytes gzip.
