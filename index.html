@@ -12,7 +12,11 @@
   .nav{position:absolute;right:12px;top:12px;display:grid;gap:6px;z-index:2}
   .tools{position:absolute;left:12px;top:62px;z-index:4;width:min(340px,calc(100% - 24px));max-height:calc(100% - 150px);overflow:auto;background:#171b22ed;color:#edf2f7;border:1px solid #39414d;border-radius:12px;padding:12px;display:grid;gap:9px;backdrop-filter:blur(12px)}
   .tools details{border-top:1px solid #39414d;padding-top:8px}.tools summary{cursor:pointer;font-weight:650}.tools label{display:grid;gap:4px;font-size:11px;color:#b9c3cf}.tools input,.tools select{min-width:0;width:100%;box-sizing:border-box;background:#0f1319;color:#eee;border:1px solid #3b4654;border-radius:6px;padding:7px;font:inherit}.tools .pair{display:grid;grid-template-columns:1fr 1fr;gap:7px}.tools button{width:100%;margin-top:5px}.tools small{color:#9eabb9;line-height:1.4}.tools [type=range]{padding:0}.tool-status{font-size:11px;color:#a9e4c7;min-height:14px}
-  .nav button{min-width:38px;padding:8px}\n  .globe-panel{position:absolute;right:62px;top:58px;z-index:5;width:min(360px,calc(100% - 86px));height:250px;background:#101923;border:1px solid #46515e;border-radius:12px;overflow:hidden;box-shadow:0 8px 30px #0008}\n  .globe-panel canvas{display:block;width:100%;height:100%}\n  .globe-panel small{position:absolute;left:9px;bottom:7px;color:#e5edf4;background:#101923bb;padding:4px 7px;border-radius:5px}\n  .globe-panel[hidden]{display:none}
+  .nav button{min-width:38px;padding:8px}
+  .globe-panel{position:absolute;right:62px;top:58px;z-index:5;width:min(360px,calc(100% - 86px));height:250px;background:#101923;border:1px solid #46515e;border-radius:12px;overflow:hidden;box-shadow:0 8px 30px #0008}
+  .globe-panel canvas{display:block;width:100%;height:100%}
+  .globe-panel small{position:absolute;left:9px;bottom:7px;color:#e5edf4;background:#101923bb;padding:4px 7px;border-radius:5px}
+  .globe-panel[hidden]{display:none}
   .scale{position:absolute;left:12px;bottom:100px;z-index:2;color:#fff;font-size:11px;text-shadow:0 1px 3px #000}
   .status{position:absolute;right:12px;top:58px;z-index:2;color:#fff;background:#171b22cc;padding:6px 9px;border-radius:6px;font-size:11px}
   .marker{background:#d63b49;border:2px solid white;border-radius:50%;width:12px;height:12px;box-shadow:0 1px 5px #000}
@@ -42,7 +46,8 @@
 </div>
 <div class="badge"><b>MapBlood</b> v0.3 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
-<div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button><button id="globeToggle" aria-label="Toggle 3D globe">3D</button></div>\n<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><small>Drag to rotate · wheel to zoom</small></section>
+<div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button><button id="globeToggle" aria-label="Toggle 3D globe">3D</button></div>
+<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><small>Drag to rotate · wheel to zoom</small></section>
 <section class="tools" aria-label="Earth observation tools">
   <details open><summary>Cloud Optimized GeoTIFF</summary>
     <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
@@ -150,7 +155,15 @@ const map = new MapBlood(document.getElementById('map'), core, {
 document.getElementById('attr').textContent = map.attribution;
 map.restoreUrlState();
 const toolStatus = document.getElementById('toolStatus');
-const say = message => { toolStatus.textContent = message; };\nlet globeView = null;\ndocument.getElementById('globeToggle').onclick = async () => {\n  const panel = document.getElementById('globePanel'); panel.hidden = !panel.hidden;\n  if (!panel.hidden && !globeView) {\n    try { globeView = await map.createGlobe(document.getElementById('globeCanvas')); say('3D globe ready · drag to rotate, wheel to zoom'); }\n    catch (error) { panel.hidden = true; say('3D globe error: ' + error.message); }\n  }\n};
+const say = message => { toolStatus.textContent = message; };
+let globeView = null;
+document.getElementById('globeToggle').onclick = async () => {
+  const panel = document.getElementById('globePanel'); panel.hidden = !panel.hidden;
+  if (!panel.hidden && !globeView) {
+    try { globeView = await map.createGlobe(document.getElementById('globeCanvas')); say('3D globe ready · drag to rotate, wheel to zoom'); }
+    catch (error) { panel.hidden = true; say('3D globe error: ' + error.message); }
+  }
+};
 document.getElementById('locate').onclick = () => {
   if (!navigator.geolocation) return say('Geolocation is unavailable in this browser');
   navigator.geolocation.getCurrentPosition(p => map.setView([p.coords.longitude,p.coords.latitude], Math.max(map.zoom,14)),
