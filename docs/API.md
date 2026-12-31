@@ -286,7 +286,7 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 
 ## Optional 3D globe and elevation surface
 
-The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, and an in-memory regular elevation grid. The base globe's land/ocean colouring is stylised, not a real geographic basemap; the DEM grid is rendered as a spherical surface patch.
+The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, an in-memory regular elevation grid, and lazy COG DEM loading through the optional `geotiff` adapter. The base globe's land/ocean colouring is stylised, not a real geographic basemap; the DEM grid is rendered as a spherical surface patch.
 
 ```js
 const globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });
@@ -294,4 +294,4 @@ globe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], 
 // Later: globe.dispose();
 ```
 
-Elevation values use the input DEM's linear units; `elevationScale` controls visual exaggeration. `map.destroy()` also disposes all globe views created by that map. This initial renderer does not yet load COGs, reproject DEMs, build terrain LOD, calculate hillshade, or synchronise its camera with the 2D map.
+`globe.loadCOGDEM({ url, band?, maxSize? })` loads a geographic EPSG:4326 COG, downsamples it to at most 256×256, and returns source/preview dimensions and the elevation range. NoData cells are filled with the minimum valid elevation for this initial renderer. Projected DEM reprojection and larger tiled terrain are not supported yet. Elevation values use the input DEM's linear units; `elevationScale` controls visual exaggeration. `map.destroy()` also disposes all globe views created by that map. This initial renderer does not yet load COGs, reproject DEMs, build terrain LOD, calculate hillshade, or synchronise its camera with the 2D map.
