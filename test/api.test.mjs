@@ -227,7 +227,7 @@ test('3D elevation grid validates dimensions and values without a browser', () =
   globe.gl = { deleteBuffer() {} }; globe.elevationScale = 0.00002;
   globe.upload = mesh => ({ p: mesh.p, c: mesh.c, i: mesh.i, count: mesh.i.length }); globe.render = () => {};
   const metadata = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40] });
-  assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40, renderedCells: 1, validVertices: 4 });
+  assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40, renderedCells: 1, validVertices: 4, hillshade: false });
   assert.equal(globe.terrain.count, 6);
   assert.equal(metadata.hillshade, false);
   const masked = globe.setElevationGrid({ width: 2, height: 2, values: [10, 20, 30, 40], valid: [true, true, false, true] });
