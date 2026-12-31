@@ -46,7 +46,7 @@ This roadmap includes the full requested capability set. It is intentionally sta
 - [x] Add initial globe scene lifecycle, interactive camera, depth testing and basic lighting.
 - [ ] Define and test a stable renderer interface across globe and planar modes.
 - [ ] Add 3D picking and browser-level context-loss/resilience tests.
-- [ ] Add planar 3D camera and globe camera modes.
+- [x] Add planar 3D camera and globe camera modes with runtime mode switching.
 - [ ] Add 2D ↔ 3D transition, camera bookmarks, fly-to and cinematic tour path.
 - [ ] Add measurement and coordinate readout in 3D.
 - [ ] Handle WebGL context loss, resize, high-DPI and mobile memory limits.
@@ -56,8 +56,8 @@ This roadmap includes the full requested capability set. It is intentionally sta
 ## Milestone 3 — Terrain and 3D layers
 
 - [x] Initial EPSG:4326 COG DEM preview adapter with bounded 256×256 mesh and explicit CRS requirement; vertical datum/units metadata contract remains pending.
-- [ ] Projected DEM reprojection, terrain tile/mesh LOD, skirts/seam handling and bounded cache.
-- [x] Globe DEM surface patch with NoData triangle masking; planar terrain remains pending.
+- [x] Initial four-level distance-selected mesh LOD for bounded regular DEM grids (strides 1/2/4/8).\n- [ ] Projected DEM reprojection, streamed terrain tiles, skirts/seam handling and bounded cache.
+- [x] Globe DEM surface patch and planar terrain surface with NoData masking.
 - [x] Initial CPU hillshade with configurable light azimuth/altitude; slope/aspect products and Capillary-side analytical integration remain pending.
 - [x] Equirectangular (2:1) globe imagery texture loading with CORS requirements.
 - [ ] Raster extrusion with explicit value-to-height transform and legend.
