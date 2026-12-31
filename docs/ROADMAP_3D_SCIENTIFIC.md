@@ -1,6 +1,6 @@
 # MapBlood 3D & Scientific Visualization Roadmap
 
-**Status:** Planned; acceptance criteria are not yet verified.  
+**Status:** Partially implemented. The first Globe/DEM foundation is in MapBlood PR #2; milestone acceptance criteria remain open until browser and geospatial integration verification.  
 **Companion:** [ECOSYSTEM_ARCHITECTURE.md](./ECOSYSTEM_ARCHITECTURE.md)
 
 This roadmap includes the full requested capability set. It is intentionally staged so each increment is independently useful and can be tested without destabilizing the existing 2D Earth-observation engine.
@@ -42,8 +42,10 @@ This roadmap includes the full requested capability set. It is intentionally sta
 ## Milestone 2 — 3D renderer foundation
 
 - [ ] Benchmark candidate 3D renderers in a separate proof-of-concept.
-- [ ] Define and test renderer interface and optional module loading.
-- [ ] Add 3D scene lifecycle, camera, depth, lighting and picking.
+- [x] Add optional lazy-loaded 3D module and isolated WebGL canvas/context.
+- [x] Add initial globe scene lifecycle, interactive camera, depth testing and basic lighting.
+- [ ] Define and test a stable renderer interface across globe and planar modes.
+- [ ] Add 3D picking and browser-level context-loss/resilience tests.
 - [ ] Add planar 3D camera and globe camera modes.
 - [ ] Add 2D ↔ 3D transition, camera bookmarks, fly-to and cinematic tour path.
 - [ ] Add measurement and coordinate readout in 3D.
@@ -53,10 +55,11 @@ This roadmap includes the full requested capability set. It is intentionally sta
 
 ## Milestone 3 — Terrain and 3D layers
 
-- [ ] DEM/terrain source adapter with explicit CRS, vertical units and datum.
-- [ ] Terrain tile/mesh LOD, skirts/seam handling and bounded cache.
-- [ ] Globe terrain and planar terrain.
-- [ ] Hillshade, slope and aspect visualization (calculation in Capillary).
+- [x] Initial EPSG:4326 COG DEM preview adapter with bounded 256×256 mesh and explicit CRS requirement; vertical datum/units metadata contract remains pending.
+- [ ] Projected DEM reprojection, terrain tile/mesh LOD, skirts/seam handling and bounded cache.
+- [x] Globe DEM surface patch with NoData triangle masking; planar terrain remains pending.
+- [x] Initial CPU hillshade with configurable light azimuth/altitude; slope/aspect products and Capillary-side analytical integration remain pending.
+- [x] Equirectangular (2:1) globe imagery texture loading with CORS requirements.
 - [ ] Raster extrusion with explicit value-to-height transform and legend.
 - [ ] 3D buildings and vector extrusion from explicit height attributes.
 - [ ] Terrain cross-section and elevation profile.
