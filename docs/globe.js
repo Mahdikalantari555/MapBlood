@@ -28,11 +28,12 @@ export class GlobeView{
   const bounds=grid.bounds??[-180,-90,180,90];if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[0]<-180||bounds[2]>180||bounds[1]<-90||bounds[3]>90)throw TypeError('Invalid elevation bounds');
   if(grid.width*grid.height>65536)throw RangeError('Elevation grid is limited to 65,536 vertices per mesh');
   const values=Array.from(grid.values,Number);if(values.some(v=>!Number.isFinite(v)))throw TypeError('Elevation values must be finite');
+  const valid=grid.valid===undefined?null:Array.from(grid.valid,Boolean);if(valid&&valid.length!==values.length)throw TypeError('Elevation validity mask must match the grid size');
   let observedMin=Infinity,observedMax=-Infinity;for(const v of values){if(v<observedMin)observedMin=v;if(v>observedMax)observedMax=v;}
   const min=grid.min??observedMin,max=grid.max??observedMax;if(!Number.isFinite(min)||!Number.isFinite(max)||min>observedMin||max<observedMax||min>max)throw TypeError('Elevation display range must contain all grid values');
-  const p=[],c=[],i=[],[w,s,e,n]=bounds;
-  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lo=(w+(e-w)*x/(grid.width-1))*Math.PI/180,la=(n-(n-s)*y/(grid.height-1))*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1.001+(v-observedMin)*this.elevationScale,k=Math.cos(la);p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push(.18+.68*t,.34+.42*(1-t),.16+.12*(1-t));if(x<grid.width-1&&y<grid.height-1){const a=y*grid.width+x,b=a+grid.width;i.push(a,b,a+1,b,b+1,a+1);}}
-  if(this.terrain)for(const k of ['p','c','i'])this.gl.deleteBuffer(this.terrain[k]);this.terrain=this.upload({p:new Float32Array(p),c:new Float32Array(c),i:new Uint16Array(i)});this.terrainMetadata={width:grid.width,height:grid.height,bounds:[...bounds],min,max};this.render();return this.terrainMetadata;
+  const p=[],c=[],i=[],[w,s,e,n]=bounds;let renderedCells=0;
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lo=(w+(e-w)*x/(grid.width-1))*Math.PI/180,la=(n-(n-s)*y/(grid.height-1))*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1.001+(v-observedMin)*this.elevationScale,k=Math.cos(la);p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push(.18+.68*t,.34+.42*(1-t),.16+.12*(1-t));if(x<grid.width-1&&y<grid.height-1){const a=y*grid.width+x,b=a+grid.width,cellValid=!valid||(valid[a]&&valid[b]&&valid[a+1]&&valid[b+1]);if(cellValid){i.push(a,b,a+1,b,b+1,a+1);renderedCells++;}}}
+  if(this.terrain)for(const k of ['p','c','i'])this.gl.deleteBuffer(this.terrain[k]);this.terrain=this.upload({p:new Float32Array(p),c:new Float32Array(c),i:new Uint16Array(i)});this.terrainMetadata={width:grid.width,height:grid.height,bounds:[...bounds],min,max,renderedCells,validVertices:valid?valid.filter(Boolean).length:values.length};this.render();return this.terrainMetadata;
  }
  async loadCOGDEM(options={}){
   const url=options.url,band=options.band??0,maxSize=options.maxSize??256;
@@ -48,12 +49,12 @@ export class GlobeView{
   const factor=Math.min(1,maxSize/Math.max(width,height)),outWidth=Math.max(2,Math.round(width*factor)),outHeight=Math.max(2,Math.round(height*factor));
   const raster=await image.readRasters({samples:[band],width:outWidth,height:outHeight,interleave:true});
   const nodataRaw=image.getGDALNoData?.(),nodata=nodataRaw===null||nodataRaw===undefined?null:Number(nodataRaw);
-  const values=Array.from(raster,Number);let min=Infinity,max=-Infinity;
-  for(let i=0;i<values.length;i++){const v=values[i];if(!Number.isFinite(v)||(nodata!==null&&v===nodata)){values[i]=NaN;continue;}if(v<min)min=v;if(v>max)max=v;}
+  const values=Array.from(raster,Number),valid=new Array(values.length).fill(true);let min=Infinity,max=-Infinity;
+  for(let i=0;i<values.length;i++){const v=values[i];if(!Number.isFinite(v)||(nodata!==null&&v===nodata)){valid[i]=false;values[i]=NaN;continue;}if(v<min)min=v;if(v>max)max=v;}
   if(min===Infinity)throw Error('COG DEM contains no valid elevation samples');
-  for(let i=0;i<values.length;i++)if(!Number.isFinite(values[i]))values[i]=min;
-  const terrain=this.setElevationGrid({width:outWidth,height:outHeight,values,bounds:[west,south,east,north],min,max});
-  return {...terrain,sourceWidth:width,sourceHeight:height,previewWidth:outWidth,previewHeight:outHeight,band,crs:'EPSG:4326',nodataFilled:true};
+  for(let i=0;i<values.length;i++)if(!valid[i])values[i]=min;
+  const terrain=this.setElevationGrid({width:outWidth,height:outHeight,values,valid,bounds:[west,south,east,north],min,max});
+  return {...terrain,sourceWidth:width,sourceHeight:height,previewWidth:outWidth,previewHeight:outHeight,band,crs:'EPSG:4326',nodataMasked:valid.some(v=>!v)};
  }
  render(){
   if(this.disposed)return;const g=this.gl,d=Math.min(globalThis.devicePixelRatio||1,2),w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);g.viewport(0,0,this.canvas.width,this.canvas.height);g.enable(g.DEPTH_TEST);g.clearColor(.035,.055,.085,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
