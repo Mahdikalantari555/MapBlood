@@ -1,0 +1,43 @@
+// Optional 3D globe and gridded DEM renderer. Loaded only on demand.
+const VS='attribute vec3 p;attribute vec3 c;uniform mat4 m;varying vec3 v;void main(){gl_Position=m*vec4(p,1.);v=c;}';
+const FS='precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}';
+function shader(gl,type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+function mat(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function projection(f,aspect,n,z){const q=1/Math.tan(f/2),d=1/(n-z);return new Float32Array([q/aspect,0,0,0,0,q,0,0,0,0,(z+n)*d,-1,0,0,2*z*n*d,0]);}
+function rotate(y,p){const cy=Math.cos(y),sy=Math.sin(y),cx=Math.cos(p),sx=Math.sin(p);return new Float32Array([cy,0,-sy,0,sy*sx,cx,cy*sx,0,sy*cx,-sx,cy*cx,0,0,0,0,1]);}
+function makeSphere(){
+ const p=[],c=[],i=[],nx=64,ny=32;
+ for(let y=0;y<=ny;y++)for(let x=0;x<=nx;x++){const lo=x/nx*2*Math.PI-Math.PI,la=Math.PI/2-y/ny*Math.PI,k=Math.cos(la);p.push(k*Math.sin(lo),Math.sin(la),k*Math.cos(lo));const land=Math.sin(lo*2.7+Math.sin(la*4))*Math.cos(la*2.1)>.32;c.push(...(land?[.19,.42,.31]:[.08,.25,.43]));if(x<nx&&y<ny){const a=y*(nx+1)+x,b=a+nx+1;i.push(a,b,a+1,b,b+1,a+1);}}
+ return {p:new Float32Array(p),c:new Float32Array(c),i:new Uint16Array(i)};
+}
+export class GlobeView{
+ constructor(canvas,options={}){
+  if(!canvas||typeof canvas.getContext!=='function')throw TypeError('GlobeView requires a canvas');
+  this.canvas=canvas;this.yaw=options.yaw??.5;this.pitch=options.pitch??.25;this.distance=options.distance??3.2;this.elevationScale=options.elevationScale??.00002;this.disposed=false;
+  if(![this.yaw,this.pitch,this.distance,this.elevationScale].every(Number.isFinite)||this.distance<=0||this.elevationScale<0)throw TypeError('Invalid globe camera or elevation scale');
+  const g=canvas.getContext('webgl',{antialias:true,alpha:false});if(!g)throw Error('WebGL is unavailable for 3D globe');this.gl=g;
+  this.program=g.createProgram();g.attachShader(this.program,shader(g,g.VERTEX_SHADER,VS));g.attachShader(this.program,shader(g,g.FRAGMENT_SHADER,FS));g.linkProgram(this.program);if(!g.getProgramParameter(this.program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(this.program));
+  this.m=g.getUniformLocation(this.program,'m');this.pl=g.getAttribLocation(this.program,'p');this.cl=g.getAttribLocation(this.program,'c');this.sphere=this.upload(makeSphere());this.terrain=null;this.drag=null;
+  this.down=e=>{this.drag=[e.clientX,e.clientY];canvas.setPointerCapture?.(e.pointerId);};this.move=e=>{if(!this.drag)return;this.yaw+=(e.clientX-this.drag[0])*.008;this.pitch=Math.max(-1.45,Math.min(1.45,this.pitch+(e.clientY-this.drag[1])*.008));this.drag=[e.clientX,e.clientY];this.render();};this.up=()=>this.drag=null;this.wheel=e=>{e.preventDefault();this.distance=Math.max(1.7,Math.min(8,this.distance*Math.exp(e.deltaY*.001)));this.render();};
+  canvas.addEventListener('pointerdown',this.down);canvas.addEventListener('pointermove',this.move);canvas.addEventListener('pointerup',this.up);canvas.addEventListener('pointercancel',this.up);canvas.addEventListener('wheel',this.wheel,{passive:false});
+  this.observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>this.render()):null;this.observer?.observe(canvas);this.render();
+ }
+ upload(mesh){const g=this.gl,b={};for(const [key,target,data] of [['p',this.gl.ARRAY_BUFFER,mesh.p],['c',this.gl.ARRAY_BUFFER,mesh.c],['i',this.gl.ELEMENT_ARRAY_BUFFER,mesh.i]]){b[key]=g.createBuffer();g.bindBuffer(target,b[key]);g.bufferData(target,data,g.STATIC_DRAW);}b.count=mesh.i.length;return b;}
+ setElevationGrid(grid){
+  if(!grid||!Number.isInteger(grid.width)||!Number.isInteger(grid.height)||grid.width<2||grid.height<2||!grid.values||grid.values.length!==grid.width*grid.height)throw TypeError('Elevation grid requires width/height >= 2 and width*height values');
+  const bounds=grid.bounds??[-180,-90,180,90];if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[1]<-90||bounds[3]>90)throw TypeError('Invalid elevation bounds');
+  if(grid.width*grid.height>65536)throw RangeError('Elevation grid is limited to 65,536 vertices per mesh');
+  const values=Array.from(grid.values,Number);if(values.some(v=>!Number.isFinite(v)))throw TypeError('Elevation values must be finite');
+  let observedMin=Infinity,observedMax=-Infinity;for(const v of values){if(v<observedMin)observedMin=v;if(v>observedMax)observedMax=v;}
+  const min=grid.min??observedMin,max=grid.max??observedMax;if(!Number.isFinite(min)||!Number.isFinite(max)||min>max)throw TypeError('Invalid elevation range');
+  const p=[],c=[],i=[],[w,s,e,n]=bounds;
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lo=(w+(e-w)*x/(grid.width-1))*Math.PI/180,la=(n-(n-s)*y/(grid.height-1))*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1+(v-min)*this.elevationScale,k=Math.cos(la);p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push(.18+.68*t,.34+.42*(1-t),.16+.12*(1-t));if(x<grid.width-1&&y<grid.height-1){const a=y*grid.width+x,b=a+grid.width;i.push(a,b,a+1,b,b+1,a+1);}}
+  if(this.terrain)for(const k of ['p','c','i'])this.gl.deleteBuffer(this.terrain[k]);this.terrain=this.upload({p:new Float32Array(p),c:new Float32Array(c),i:new Uint16Array(i)});this.terrainMetadata={width:grid.width,height:grid.height,bounds:[...bounds],min,max};this.render();return this.terrainMetadata;
+ }
+ render(){
+  if(this.disposed)return;const g=this.gl,d=Math.min(globalThis.devicePixelRatio||1,2),w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);g.viewport(0,0,this.canvas.width,this.canvas.height);g.enable(g.DEPTH_TEST);g.clearColor(.035,.055,.085,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
+  const v=rotate(this.yaw,this.pitch);v[14]=-this.distance;g.useProgram(this.program);g.uniformMatrix4fv(this.m,false,mat(projection(Math.PI/4,this.canvas.width/this.canvas.height,.1,30),v));
+  const draw=b=>{g.bindBuffer(g.ARRAY_BUFFER,b.p);g.enableVertexAttribArray(this.pl);g.vertexAttribPointer(this.pl,3,g.FLOAT,false,0,0);g.bindBuffer(g.ARRAY_BUFFER,b.c);g.enableVertexAttribArray(this.cl);g.vertexAttribPointer(this.cl,3,g.FLOAT,false,0,0);g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,b.i);g.drawElements(g.TRIANGLES,b.count,g.UNSIGNED_SHORT,0);};draw(this.sphere);if(this.terrain)draw(this.terrain);
+ }
+ dispose(){if(this.disposed)return;this.disposed=true;const c=this.canvas,g=this.gl;c.removeEventListener('pointerdown',this.down);c.removeEventListener('pointermove',this.move);c.removeEventListener('pointerup',this.up);c.removeEventListener('pointercancel',this.up);c.removeEventListener('wheel',this.wheel);this.observer?.disconnect();for(const b of [this.sphere,this.terrain])if(b)for(const k of ['p','c','i'])g.deleteBuffer(b[k]);g.deleteProgram(this.program);}
+}
