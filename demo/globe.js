@@ -25,13 +25,13 @@ export class GlobeView{
  upload(mesh){const g=this.gl,b={};for(const [key,target,data] of [['p',this.gl.ARRAY_BUFFER,mesh.p],['c',this.gl.ARRAY_BUFFER,mesh.c],['i',this.gl.ELEMENT_ARRAY_BUFFER,mesh.i]]){b[key]=g.createBuffer();g.bindBuffer(target,b[key]);g.bufferData(target,data,g.STATIC_DRAW);}b.count=mesh.i.length;return b;}
  setElevationGrid(grid){
   if(!grid||!Number.isInteger(grid.width)||!Number.isInteger(grid.height)||grid.width<2||grid.height<2||!grid.values||grid.values.length!==grid.width*grid.height)throw TypeError('Elevation grid requires width/height >= 2 and width*height values');
-  const bounds=grid.bounds??[-180,-90,180,90];if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[1]<-90||bounds[3]>90)throw TypeError('Invalid elevation bounds');
+  const bounds=grid.bounds??[-180,-90,180,90];if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[0]<-180||bounds[2]>180||bounds[1]<-90||bounds[3]>90)throw TypeError('Invalid elevation bounds');
   if(grid.width*grid.height>65536)throw RangeError('Elevation grid is limited to 65,536 vertices per mesh');
   const values=Array.from(grid.values,Number);if(values.some(v=>!Number.isFinite(v)))throw TypeError('Elevation values must be finite');
   let observedMin=Infinity,observedMax=-Infinity;for(const v of values){if(v<observedMin)observedMin=v;if(v>observedMax)observedMax=v;}
-  const min=grid.min??observedMin,max=grid.max??observedMax;if(!Number.isFinite(min)||!Number.isFinite(max)||min>max)throw TypeError('Invalid elevation range');
+  const min=grid.min??observedMin,max=grid.max??observedMax;if(!Number.isFinite(min)||!Number.isFinite(max)||min>observedMin||max<observedMax||min>max)throw TypeError('Elevation display range must contain all grid values');
   const p=[],c=[],i=[],[w,s,e,n]=bounds;
-  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lo=(w+(e-w)*x/(grid.width-1))*Math.PI/180,la=(n-(n-s)*y/(grid.height-1))*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1+(v-min)*this.elevationScale,k=Math.cos(la);p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push(.18+.68*t,.34+.42*(1-t),.16+.12*(1-t));if(x<grid.width-1&&y<grid.height-1){const a=y*grid.width+x,b=a+grid.width;i.push(a,b,a+1,b,b+1,a+1);}}
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lo=(w+(e-w)*x/(grid.width-1))*Math.PI/180,la=(n-(n-s)*y/(grid.height-1))*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1.001+(v-observedMin)*this.elevationScale,k=Math.cos(la);p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push(.18+.68*t,.34+.42*(1-t),.16+.12*(1-t));if(x<grid.width-1&&y<grid.height-1){const a=y*grid.width+x,b=a+grid.width;i.push(a,b,a+1,b,b+1,a+1);}}
   if(this.terrain)for(const k of ['p','c','i'])this.gl.deleteBuffer(this.terrain[k]);this.terrain=this.upload({p:new Float32Array(p),c:new Float32Array(c),i:new Uint16Array(i)});this.terrainMetadata={width:grid.width,height:grid.height,bounds:[...bounds],min,max};this.render();return this.terrainMetadata;
  }
  render(){
