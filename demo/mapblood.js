@@ -883,6 +883,10 @@ export class MapBlood {
     return globe;
   }
 
+  async create3DView(canvas, options = {}) {
+    return this.createGlobe(canvas, options);
+  }
+
   destroy() {
     this.destroyed = true;
     for (const globe of this.globes ?? []) globe.dispose();
