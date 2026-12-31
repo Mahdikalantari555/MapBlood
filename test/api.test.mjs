@@ -247,7 +247,7 @@ test('3D elevation grid validates dimensions and values without a browser', () =
 test('planar terrain maps geographic bounds to a flat local surface', () => {
   const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
   const metadata = view.setElevationGrid({ width: 3, height: 3, bounds: [10, 20, 12, 22], values: [0,1,2,3,4,5,6,7,8] });
-  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-2)), [1,-1]); assert.ok(Math.abs(view.terrain.p[view.terrain.p.length-1]-.1)<1e-6);
+  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-3,-1)), [1,-1]); assert.ok(Math.abs(view.terrain.p[view.terrain.p.length-1]-.1)<1e-6);
   assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [8,2,0,0]);
   assert.equal(view.setMode('globe'), 'globe'); assert.equal(view.mode, 'globe');
 });
