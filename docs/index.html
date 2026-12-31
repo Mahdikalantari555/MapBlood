@@ -15,7 +15,9 @@
   .nav button{min-width:38px;padding:8px}
   .globe-panel{position:absolute;right:62px;top:58px;z-index:5;width:min(360px,calc(100% - 86px));height:250px;background:#101923;border:1px solid #46515e;border-radius:12px;overflow:hidden;box-shadow:0 8px 30px #0008}
   .globe-panel canvas{display:block;width:100%;height:100%}
-  .globe-panel small{position:absolute;left:9px;bottom:7px;color:#e5edf4;background:#101923bb;padding:4px 7px;border-radius:5px}
+  .globe-tools{position:absolute;left:8px;top:8px;z-index:2;display:flex;gap:5px;width:calc(100% - 16px)}
+  .globe-tools input{min-width:0;flex:1;background:#101923e8;color:#eee;border:1px solid #52606e;border-radius:6px;padding:6px;font:11px system-ui}
+  .globe-tools button{font-size:11px;padding:5px 8px}\n  .globe-panel small{position:absolute;left:9px;bottom:7px;color:#e5edf4;background:#101923bb;padding:4px 7px;border-radius:5px}
   .globe-panel[hidden]{display:none}
   .scale{position:absolute;left:12px;bottom:100px;z-index:2;color:#fff;font-size:11px;text-shadow:0 1px 3px #000}
   .status{position:absolute;right:12px;top:58px;z-index:2;color:#fff;background:#171b22cc;padding:6px 9px;border-radius:6px;font-size:11px}
@@ -47,7 +49,7 @@
 <div class="badge"><b>MapBlood</b> v0.3 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
 <div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button><button id="globeToggle" aria-label="Toggle 3D globe">3D</button></div>
-<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><small>Drag to rotate · wheel to zoom</small></section>
+<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><div class="globe-tools"><input id="globeDemUrl" type="url" aria-label="Elevation COG URL" placeholder="EPSG:4326 DEM COG URL"><button id="loadGlobeDem">Load DEM</button></div><small>Drag to rotate · wheel to zoom</small></section>
 <section class="tools" aria-label="Earth observation tools">
   <details open><summary>Cloud Optimized GeoTIFF</summary>
     <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
@@ -163,6 +165,10 @@ document.getElementById('globeToggle').onclick = async () => {
     try { globeView = await map.createGlobe(document.getElementById('globeCanvas')); say('3D globe ready · drag to rotate, wheel to zoom'); }
     catch (error) { panel.hidden = true; say('3D globe error: ' + error.message); }
   }
+};
+document.getElementById('loadGlobeDem').onclick = async () => {
+  try { if (!globeView) throw new Error('Open the 3D globe first'); const dem = await globeView.loadCOGDEM({ url: document.getElementById('globeDemUrl').value }); say(`DEM loaded · ${dem.sourceWidth}×${dem.sourceHeight} → ${dem.previewWidth}×${dem.previewHeight} · ${dem.crs}`); }
+  catch (error) { say('DEM error: ' + error.message); }
 };
 document.getElementById('locate').onclick = () => {
   if (!navigator.geolocation) return say('Geolocation is unavailable in this browser');
