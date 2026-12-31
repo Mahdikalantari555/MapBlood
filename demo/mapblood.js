@@ -129,7 +129,11 @@ export class MapBlood {
 
   setTileUrl(url, attribution) {
     this.tileUrl = url; if (attribution) this.attribution = attribution;
-    for (const t of this.tiles.values()) if (t.tex) this.gl.deleteTexture(t.tex);
+    for (const t of this.tiles.values()) {
+      t.cancelled = true;
+      if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
+      if (t.tex) this.gl.deleteTexture(t.tex);
+    }
     this.tiles.clear(); this.dirty = true; this.schedule();
   }
 
@@ -158,9 +162,15 @@ export class MapBlood {
   }
 
   destroy() {
+    this.destroyed = true;
     if (this.raf != null) cancelAnimationFrame(this.raf);
+    this.abortController?.abort();
     this.resizeObserver?.disconnect();
-    for (const t of this.tiles.values()) if (t.tex) this.gl.deleteTexture(t.tex);
+    for (const t of this.tiles.values()) {
+      t.cancelled = true;
+      if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
+      if (t.tex) this.gl.deleteTexture(t.tex);
+    }
     for (const m of this.markers) m.element.remove();
     this.tiles.clear(); this.markers.clear(); this.listeners.clear();
   }
@@ -181,6 +191,8 @@ export class MapBlood {
 
   bindInput() {
     const c = this.canvas;
+    this.abortController = new AbortController();
+    const signal = this.abortController.signal;
     c.style.touchAction = 'none'; c.style.cursor = 'grab';
     c.addEventListener('pointerdown', e => {
       c.setPointerCapture(e.pointerId); this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -191,7 +203,7 @@ export class MapBlood {
         this.pinch = { distance: Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y), zoom: this.zoom };
         this.drag = null;
       }
-    });
+    }, { signal });
     c.addEventListener('pointermove', e => {
       if (!this.pointers.has(e.pointerId)) return;
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -206,7 +218,7 @@ export class MapBlood {
       this.drag.x = e.clientX; this.drag.y = e.clientY;
       this.drag.moved += Math.abs(dx) + Math.abs(dy);
       this.panBy(dx, dy); this.vel = [dx, dy];
-    });
+    }, { signal });
     const finishPointer = e => {
       const wasSingle = this.pointers.size === 1 && this.drag;
       if (wasSingle && this.drag.moved < 4) {
@@ -217,8 +229,8 @@ export class MapBlood {
       this.pointers.delete(e.pointerId); this.pinch = null; this.drag = null;
       c.style.cursor = 'grab';
     };
-    c.addEventListener('pointerup', finishPointer);
-    c.addEventListener('pointercancel', finishPointer);
+    c.addEventListener('pointerup', finishPointer, { signal });
+    c.addEventListener('pointercancel', finishPointer, { signal });
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const dz = -e.deltaY * 0.002;
@@ -228,8 +240,8 @@ export class MapBlood {
       const after = this.screenToLonLat(e.clientX - r.left, e.clientY - r.top);
       this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
       this.dirty = true; this.schedule();
-    }, { passive: false });
-    addEventListener('resize', () => this.resize());
+    }, { passive: false, signal });
+    addEventListener('resize', () => this.resize(), { signal });
     this.initialCenter = [...this.center]; this.initialZoom = this.zoom;
   }
 
@@ -257,19 +269,20 @@ export class MapBlood {
     const key = `${z}/${x}/${y}`;
     let t = this.tiles.get(key);
     if (t) return t;
-    t = { tex: null, ready: false, failed: false, loadedAt: 0, lastUsed: performance.now() };
+    t = { tex: null, ready: false, failed: false, cancelled: false, image: null, loadedAt: 0, lastUsed: performance.now() };
     this.tiles.set(key, t);
     if (this.tiles.size > this.maxTiles) {
       const candidates = [...this.tiles.entries()].filter(([k,v]) => k !== key && v.ready).sort((a,b) => a[1].lastUsed-b[1].lastUsed);
       while (this.tiles.size > this.maxTiles && candidates.length) { const [oldKey, old] = candidates.shift(); this.gl.deleteTexture(old.tex); this.tiles.delete(oldKey); }
     }
-    const img = new Image();
+    const img = new Image(); t.image = img;
     const src = this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
     // WebGL textures need CORS for cross-origin tiles; same-origin
     // tiles must not request it (servers without ACAO would fail).
     if (/^https?:\/\//.test(src) && new URL(src).origin !== location.origin)
       img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (t.cancelled || this.destroyed) return;
       const gl = this.gl;
       t.tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
@@ -280,7 +293,7 @@ export class MapBlood {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       t.ready = true; t.loadedAt = performance.now(); t.lastUsed = t.loadedAt; this.dirty = true; this.schedule();
     };
-    img.onerror = () => { t.failed = true; this.onTileError?.({ z, x, y, url: src }); this.emit('tileerror', { z, x, y, url: src }); };
+    img.onerror = () => { if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({ z, x, y, url: src }); this.emit('tileerror', { z, x, y, url: src }); };
     img.src = src;
     return t;
   }
