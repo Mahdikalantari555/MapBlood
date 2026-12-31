@@ -2,7 +2,7 @@
 
 A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.3 EO adapters.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include an optional lazy-loaded 3D globe and planar DEM terrain view with four distance-selected mesh LODs and a versioned CapillaryTerrain manifest consumer, raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **30,685 bytes** against a 30 KB CI budget.
+**Status: v0.4.1.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include an optional lazy-loaded 3D globe and planar DEM terrain view with four distance-selected mesh LODs and a versioned CapillaryTerrain manifest consumer, raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **30,685 bytes** against a 30 KB CI budget.
 Optional extras (`mapblood/extras`, ~14.5 KB gzip, loaded only when imported) add GeoJSON clustering/heatmap, CSV points, a declarative JSON map spec, Persian/RTL controls, spectral profiles, draw/edit + measurement, offline tile packs and accessibility helpers; `mapblood/react` and `mapblood/vue` are separate wrapper entry points. Further optional entry points: `mapblood/webgpu` (WebGPU raster-tile renderer with WebGL fallback, demo toggle) and `mapblood/bloodgeo` (routes blood-geo/duckblood GeoJSON/GeoJSONSeq/COG/raster-PMTiles outputs into the map; see `docs/BLOODGEO.md`). The demo links an interactive benchmark page (`docs/benchmark.html`) that measures sizes, core-math timing and render fps live in the visitor's browser.
 
 ## Why MapBlood
@@ -10,6 +10,20 @@ Optional extras (`mapblood/extras`, ~14.5 KB gzip, loaded only when imported) ad
 Leaflet is compact and approachable; MapLibre is a powerful general-purpose WebGL renderer. MapBlood targets the space between them: a small map engine where Earth-observation rasters and time series are first-class concepts.
 
 Its intended ecosystem pairing is [Capillary](https://capillary.bloodpkgs.org): Capillary prepares and discovers geospatial data; MapBlood displays it.
+
+## Install
+
+With the Blood package manager (installs the Blood core package from GitHub):
+
+```sh
+blood pkg add github:Mahdikalantari555/MapBlood@v0.4.1 --name=mapblood
+```
+
+The browser library itself is plain JS + Wasm with no build step: copy
+`demo/mapblood.js` and `demo/core.wasm` into your site, or serve this
+repository directly. Optional entry points (`mapblood/vector`,
+`mapblood/extras`, `mapblood/webgpu`, `mapblood/bloodgeo`,
+`mapblood/react`, `mapblood/vue`) live beside the core in `demo/`.
 
 ## Quick start
 
@@ -104,7 +118,7 @@ The GitHub Actions workflow runs syntax checks, core tests and the compressed-si
 
 ## Scope and honest limits
 
-The v0.3 adapters do not imply complete MapLibre parity. COG preview supports EPSG:4326, EPSG:3857 and WGS84 UTM at bounded resolution; zonal statistics are approximate over that preview. PMTiles support is raster-only, WMS tiling is EPSG:3857 only, and WMTS assumes Web-Mercator matrix ids equal to zoom levels. Vector MVT decoding, advanced styling/labels, terrain and authenticated STAC asset refresh remain roadmap work. Benchmark claims must be reproduced from the current source before publication.
+MapBlood does not claim complete MapLibre parity. COG preview supports EPSG:4326, EPSG:3857 and WGS84 UTM at bounded resolution; zonal statistics are approximate over that preview. WMS tiling is EPSG:3857 only, and WMTS assumes Web-Mercator matrix ids equal to zoom levels. Vector MVT styling is a minimal spec (fill/line/circle/symbol/extrusion) with simple label collision, building extrusion is canvas-rendered rather than a full 3D scene, WebGPU is an optional path with WebGL fallback, and authenticated STAC asset refresh remains roadmap work. Benchmark claims must be reproduced from the current source before publication; see [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ## Licence
 
