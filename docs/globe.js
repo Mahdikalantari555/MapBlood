@@ -13,7 +13,7 @@ function makeSphere(){
 export class GlobeView{
  constructor(canvas,options={}){
   if(!canvas||typeof canvas.getContext!=='function')throw TypeError('GlobeView requires a canvas');
-  this.canvas=canvas;this.mode=options.mode??'globe';if(!['globe','planar'].includes(this.mode))throw TypeError('3D mode must be globe or planar');this.yaw=options.yaw??.5;this.pitch=options.pitch??(this.mode==='planar'?.65:.25);this.distance=options.distance??3.2;this.elevationScale=options.elevationScale??(this.mode==='planar'?.18:.00002);this.disposed=false;
+  this.canvas=canvas;this.mode=options.mode??'globe';if(!['globe','planar'].includes(this.mode))throw TypeError('3D mode must be globe or planar');this.yaw=options.yaw??.5;this.pitch=options.pitch??(this.mode==='planar'?.65:.25);this.distance=options.distance??3.2;this.elevationScaleExplicit=options.elevationScale!==undefined;this.elevationScale=options.elevationScale??(this.mode==='planar'?.18:.00002);this.disposed=false;
   if(![this.yaw,this.pitch,this.distance,this.elevationScale].every(Number.isFinite)||this.distance<=0||this.elevationScale<0)throw TypeError('Invalid globe camera or elevation scale');
   const g=canvas.getContext('webgl',{antialias:true,alpha:false});if(!g)throw Error('WebGL is unavailable for 3D globe');this.gl=g;
   this.program=g.createProgram();g.attachShader(this.program,shader(g,g.VERTEX_SHADER,VS));g.attachShader(this.program,shader(g,g.FRAGMENT_SHADER,FS));g.linkProgram(this.program);if(!g.getProgramParameter(this.program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(this.program));
@@ -23,7 +23,7 @@ export class GlobeView{
   this.observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>this.render()):null;this.observer?.observe(canvas);this.render();
  }
  upload(mesh){const g=this.gl,b={};for(const [key,target,data] of [['p',g.ARRAY_BUFFER,mesh.p],['c',g.ARRAY_BUFFER,mesh.c],...(mesh.uv?[['uv',g.ARRAY_BUFFER,mesh.uv]]:[]),...(mesh.i?[['i',g.ELEMENT_ARRAY_BUFFER,mesh.i]]:[])]){b[key]=g.createBuffer();g.bindBuffer(target,b[key]);g.bufferData(target,data,g.STATIC_DRAW);}b.lods=(mesh.lods??(mesh.i?[mesh.i]:[])).map(data=>{const buffer=g.createBuffer();g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,buffer);g.bufferData(g.ELEMENT_ARRAY_BUFFER,data,g.STATIC_DRAW);return {buffer,count:data.length};});b.count=b.lods[0]?.count??0;return b;}
- setElevationGrid(grid){
+ setElevationGrid(grid){this.lastGrid=grid;
   if(!grid||!Number.isInteger(grid.width)||!Number.isInteger(grid.height)||grid.width<2||grid.height<2||!grid.values||grid.values.length!==grid.width*grid.height)throw TypeError('Elevation grid requires width/height >= 2 and width*height values');
   const bounds=grid.bounds??[-180,-90,180,90];if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite)||bounds[0]>=bounds[2]||bounds[1]>=bounds[3]||bounds[0]<-180||bounds[2]>180||bounds[1]<-90||bounds[3]>90)throw TypeError('Invalid elevation bounds');
   if(grid.width*grid.height>65536)throw RangeError('Elevation grid is limited to 65,536 vertices per mesh');
@@ -90,7 +90,7 @@ export class GlobeView{
   if(this.texture)g.deleteTexture(this.texture);this.texture=texture;this.render();return {width:image.naturalWidth,height:image.naturalHeight,url};
  }
  clearTexture(){if(this.texture){this.gl.deleteTexture(this.texture);this.texture=null;this.render();}}
- setMode(mode){if(!['globe','planar'].includes(mode))throw TypeError('3D mode must be globe or planar');this.mode=mode;this.pitch=mode==='planar'?.65:.25;this.render();return this.mode;}
+ setMode(mode){if(!['globe','planar'].includes(mode))throw TypeError('3D mode must be globe or planar');const changed=mode!==this.mode;this.mode=mode;this.pitch=mode==='planar'?.65:.25;if(changed&&this.terrain&&this.lastGrid){if(!this.elevationScaleExplicit)this.elevationScale=mode==='planar'?.18:.00002;this.setElevationGrid(this.lastGrid);}else this.render();return this.mode;}
  render(){
   if(this.disposed)return;const g=this.gl,d=Math.min(globalThis.devicePixelRatio||1,2),w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);g.viewport(0,0,this.canvas.width,this.canvas.height);g.enable(g.DEPTH_TEST);g.clearColor(.035,.055,.085,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);
   const v=rotate(this.yaw,this.pitch);v[14]=-this.distance;g.useProgram(this.program);g.uniformMatrix4fv(this.m,false,mat(projection(Math.PI/4,this.canvas.width/this.canvas.height,.1,30),v));
