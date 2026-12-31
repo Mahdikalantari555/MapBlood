@@ -1,0 +1,98 @@
+namespace core
+
+// MapBlood core: Web-Mercator projection and visible-tile enumeration,
+// compiled from Blood to WebAssembly. The JS host owns the canvas, the
+// tile cache and WebGL; this module owns the map math so the same code
+// can later run natively inside Capillary-side tooling.
+//
+// Buffer contract (Float64Array owned by JS):
+//   visible_tiles writes 4 numbers per tile: tile_x, tile_y, px, py
+//   where px/py is the tile's top-left corner in screen pixels.
+//   project writes 2 numbers: world pixel x/y at the given zoom.
+//   unproject writes 2 numbers: lon, lat in degrees.
+
+const PI: f64 = 3.141592653589793
+const TILE: f64 = 256.0
+const MAX_LAT: f64 = 85.05112878
+
+priv fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+priv fn world_size(zoom: f64) -> f64 {
+    TILE * std.f64.pow(2.0, zoom)
+}
+
+priv fn merc_x(lon: f64, zoom: f64) -> f64 {
+    (lon + 180.0) / 360.0 * world_size(zoom)
+}
+
+priv fn merc_y(lat: f64, zoom: f64) -> f64 {
+    let c = clamp(lat, -MAX_LAT, MAX_LAT)
+    let s = std.f64.sin(c * PI / 180.0)
+    (0.5 - std.f64.ln((1.0 + s) / (1.0 - s)) / (4.0 * PI)) * world_size(zoom)
+}
+
+@export("project")
+pub fn project(lon: f64, lat: f64, zoom: f64, mut buf: [f64]) -> i32 {
+    if buf.len() < 2 { return -1 }
+    buf[0] = merc_x(lon, zoom)
+    buf[1] = merc_y(lat, zoom)
+    0
+}
+
+@export("unproject")
+pub fn unproject(x: f64, y: f64, zoom: f64, mut buf: [f64]) -> i32 {
+    if buf.len() < 2 { return -1 }
+    let size = world_size(zoom)
+    buf[0] = x / size * 360.0 - 180.0
+    let n = PI - 2.0 * PI * y / size
+    buf[1] = 180.0 / PI * std.f64.atan(0.5 * (std.f64.exp(n) - std.f64.exp(-n)))
+    0
+}
+
+// Enumerate the integer tiles covering a viewport centred on lon/lat.
+// zoom must be an integer level here; fractional zoom is a render-time
+// scale applied by the host. Returns the tile count, or -1 if the
+// buffer is too small.
+@export("visible_tiles")
+pub fn visible_tiles(
+    lon: f64,
+    lat: f64,
+    zoom: f64,
+    width: f64,
+    height: f64,
+    mut buf: [f64]
+) -> i32 {
+    let cx = merc_x(lon, zoom)
+    let cy = merc_y(lat, zoom)
+    let left = cx - width / 2.0
+    let top = cy - height / 2.0
+    let n = std.f64.pow(2.0, zoom)
+    let x0 = (left / TILE).floor()
+    let y0 = (top / TILE).floor()
+    let x1 = ((left + width) / TILE).floor()
+    let y1 = ((top + height) / TILE).floor()
+    let count = ((x1 - x0 + 1.0) * (y1 - y0 + 1.0)).to_i32()
+    if count * 4 > buf.len().to_i32() { return -1 }
+    let i: u64 = 0
+    let ty = y0
+    while ty <= y1 {
+        let tx = x0
+        while tx <= x1 {
+            // Wrap x around the antimeridian, clamp y to the world.
+            let wx = ((tx % n) + n) % n
+            let wy = clamp(ty, 0.0, n - 1.0)
+            buf[i] = wx
+            buf[i + 1] = wy
+            buf[i + 2] = tx * TILE - left
+            buf[i + 3] = ty * TILE - top
+            i += 4
+            tx += 1.0
+        }
+        ty += 1.0
+    }
+    count
+}

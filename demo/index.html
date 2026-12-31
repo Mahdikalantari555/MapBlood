@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MapBlood — demo</title>
+<style>
+  html,body{margin:0;height:100%;background:#14171c;font:14px system-ui,sans-serif}
+  #map{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .bar{position:absolute;top:12px;left:12px;display:flex;gap:8px;z-index:2}
+  button{background:#1d2129;color:#eee;border:1px solid #333a45;border-radius:8px;
+         padding:7px 14px;cursor:pointer;font:inherit}
+  button.on{background:#c62f3b;border-color:#c62f3b}
+  .attr{position:absolute;right:8px;bottom:6px;color:#cfd6df;font-size:11px;z-index:2;
+        background:rgba(20,23,28,.65);padding:2px 6px;border-radius:4px}
+  .badge{position:absolute;left:12px;bottom:12px;color:#eee;z-index:2;
+         background:rgba(20,23,28,.8);padding:8px 12px;border-radius:8px;line-height:1.5}
+  .badge b{color:#ff5a66}
+  #popup{position:absolute;z-index:3;background:#fff;color:#111;border-radius:8px;
+         padding:10px 14px;box-shadow:0 4px 18px rgba(0,0,0,.4);display:none;max-width:240px}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div class="bar">
+  <button id="sat" class="on">Satellite</button>
+  <button id="osm">Streets</button>
+</div>
+<div class="badge"><b>MapBlood</b> v0.1 — Blood core in WebAssembly + WebGL<br>
+<span id="size"></span></div>
+<div class="attr" id="attr"></div>
+<div id="popup"></div>
+<script type="module">
+addEventListener('error', e => { document.getElementById('size').textContent = 'ERR ' + e.message; });
+import { loadCore, MapBlood } from './mapblood.js';
+
+const core = await loadCore('./core.wasm');
+const popup = document.getElementById('popup');
+const map = new MapBlood(document.getElementById('map'), core, {
+  center: [48.28, 31.03], zoom: 11,   // Khuzestan, sugarcane country
+  tileUrl: new URLSearchParams(location.search).has('local')
+    ? './tiles-local/{z}/{x}/{y}.jpg'
+    : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  attribution: 'Esri World Imagery',
+  onClickFeature(f, px, py) {
+    popup.style.display = 'block';
+    popup.style.left = px + 12 + 'px'; popup.style.top = py + 12 + 'px';
+    popup.innerHTML = '<b>' + f.properties.name + '</b><br>' + f.properties.note;
+  },
+});
+document.getElementById('attr').textContent = map.attribution;
+
+// Demo GeoJSON: a field polygon and sample points (illustrative only).
+map.addGeoJSON({ type: 'FeatureCollection', features: [
+  { type: 'Feature', properties: { name: 'Field A', note: 'Demo polygon' },
+    geometry: { type: 'Polygon', coordinates: [[
+      [48.24,31.06],[48.32,31.06],[48.32,31.00],[48.24,31.00],[48.24,31.06]]] } },
+  { type: 'Feature', properties: { name: 'Sample point 1', note: 'Click works' },
+    geometry: { type: 'Point', coordinates: [48.27, 31.04] } },
+  { type: 'Feature', properties: { name: 'Sample point 2', note: 'GeoJSON point' },
+    geometry: { type: 'Point', coordinates: [48.30, 31.02] } },
+]});
+
+const sat = document.getElementById('sat'), osm = document.getElementById('osm');
+sat.onclick = () => { sat.classList.add('on'); osm.classList.remove('on');
+  map.setTileUrl('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 'Esri World Imagery');
+  document.getElementById('attr').textContent = map.attribution; };
+osm.onclick = () => { osm.classList.add('on'); sat.classList.remove('on');
+  map.setTileUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap contributors');
+  document.getElementById('attr').textContent = map.attribution; };
+document.getElementById('map').addEventListener('pointerdown', () => popup.style.display = 'none');
+
+const [js, wasm] = await Promise.all([
+  fetch('./mapblood.js').then(r => r.arrayBuffer()),
+  fetch('./core.wasm').then(r => r.arrayBuffer()),
+]);
+document.getElementById('size').textContent =
+  `library ${(js.byteLength/1024).toFixed(1)} KB JS + ${(wasm.byteLength/1024).toFixed(1)} KB Blood/Wasm, zero dependencies`;
+setInterval(() => {
+  const ready = [...map.tiles.values()].filter(t => t.ready).length;
+  document.getElementById('attr').textContent =
+    `${map.attribution} | tiles ${ready}/${map.tiles.size} zoom ${map.zoom.toFixed(2)}`;
+}, 500);
+</script>
+</body>
+</html>
