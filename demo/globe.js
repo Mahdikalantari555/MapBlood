@@ -64,6 +64,7 @@ export class GlobeView{
   if(typeof Image==='undefined')throw Error('Image loading is unavailable in this environment');
   const image=await new Promise((resolve,reject)=>{const img=new Image();img.crossOrigin='anonymous';img.onload=()=>resolve(img);img.onerror=()=>reject(Error('Globe texture could not be loaded; check the URL and CORS policy'));img.src=url;});
   if(this.disposed)throw Error('Globe view has been disposed');
+  if(!image.naturalWidth||!image.naturalHeight||Math.abs(image.naturalWidth/image.naturalHeight-2)>.02)throw Error('Globe texture must be equirectangular with a 2:1 aspect ratio');
   const g=this.gl,texture=g.createTexture();g.bindTexture(g.TEXTURE_2D,texture);g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,true);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,image);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
   if(this.texture)g.deleteTexture(this.texture);this.texture=texture;this.render();return {width:image.naturalWidth,height:image.naturalHeight,url};
  }
