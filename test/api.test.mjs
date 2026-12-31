@@ -230,6 +230,8 @@ test('3D elevation grid validates dimensions and values without a browser', () =
   assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40, renderedCells: 1, validVertices: 4, hillshade: false });
   assert.equal(globe.terrain.count, 6);
   assert.equal(metadata.hillshade, false);
+  const shaded = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40], hillshade: true });
+  assert.equal(shaded.hillshade, true);
   const masked = globe.setElevationGrid({ width: 2, height: 2, values: [10, 20, 30, 40], valid: [true, true, false, true] });
   assert.equal(masked.renderedCells, 0); assert.equal(globe.terrain.count, 0);
   assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, 3, 4], valid: [true] }), /validity mask/);
