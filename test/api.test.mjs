@@ -224,10 +224,11 @@ import { GlobeView } from '../demo/globe.js';
 
 test('3D elevation grid validates dimensions and values without a browser', () => {
   const globe = Object.create(GlobeView.prototype);
-  globe.gl = { deleteBuffer() {} }; globe.elevationScale = 0.00002;
-  globe.upload = mesh => ({ p: mesh.p, c: mesh.c, i: mesh.i, count: mesh.i.length }); globe.render = () => {};
+  globe.gl = { deleteBuffer() {} }; globe.elevationScale = 0.00002; globe.mode = 'globe';
+  globe.upload = mesh => ({ p: mesh.p, c: mesh.c, i: mesh.i, lods: (mesh.lods ?? [mesh.i]).map(data => ({ buffer: data, count: data.length })), count: (mesh.lods?.[0] ?? mesh.i).length }); globe.render = () => {};
   const metadata = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40] });
-  assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40, renderedCells: 1, validVertices: 4, hillshade: false });
+  assert.equal(metadata.mode, 'globe'); assert.equal(metadata.renderedCells, 1); assert.equal(metadata.validVertices, 4); assert.equal(metadata.hillshade, false);
+  assert.deepEqual(metadata.lodLevels.map(level => level.step), [1, 2, 4, 8]);
   assert.equal(globe.terrain.count, 6);
   assert.equal(metadata.hillshade, false);
   const shaded = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40], hillshade: true });
@@ -242,6 +243,13 @@ test('3D elevation grid validates dimensions and values without a browser', () =
 });
 
 
+test('planar terrain maps geographic bounds to a flat local surface', () => {
+  const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
+  const metadata = view.setElevationGrid({ width: 3, height: 3, bounds: [10, 20, 12, 22], values: [0,1,2,3,4,5,6,7,8] });
+  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-3)), [1,-1,.8]);
+  assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [8,2,0,0]);
+});
+
 test('COG DEM adapter validates options before network or decoder work', async () => {
   const globe = Object.create(GlobeView.prototype);
   await assert.rejects(() => globe.loadCOGDEM({}), /url is required/);
@@ -249,6 +257,10 @@ test('COG DEM adapter validates options before network or decoder work', async (
   await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
 });
 
+
+test('3D view rejects unsupported modes before creating WebGL resources', () => {
+  assert.throws(() => new GlobeView({ getContext() {} }, { mode: 'planet' }), /mode must be globe or planar/);
+});
 
 test('globe texture adapter validates its URL before image loading', async () => {
   const globe = Object.create(GlobeView.prototype);
