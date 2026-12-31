@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MapBlood, loadCore } from '../demo/mapblood.js';
+import { MapBlood, loadCore, utmToLonLat } from '../demo/mapblood.js';
 
 test('public module exports the map and core loader', () => {
   assert.equal(typeof MapBlood, 'function');
@@ -67,4 +67,28 @@ test('exportImage validates MIME type and returns a Blob', async () => {
   assert.equal(blob.type, 'image/png');
   assert.equal(await blob.text(), 'map');
   await assert.rejects(map.exportImage({ type: 'image/svg+xml' }), /unsupported export/);
+});
+
+test('destroy releases raster and tile textures', () => {
+  const deleted = [];
+  const map = Object.create(MapBlood.prototype);
+  Object.assign(map, {
+    raf: null,
+    gl: { canvas: { removeEventListener() {} }, deleteTexture: texture => deleted.push(texture) },
+    tiles: new Map([['tile', { tex: 'tile-texture', image: null }]]),
+    rasters: new Map([['raster', { texture: 'raster-texture', image: null }]]),
+    markers: new Set(), listeners: new Map(),
+    resizeObserver: { disconnect() {} }
+  });
+  map.destroy();
+  assert.equal(map.destroyed, true);
+  assert.equal(map.tiles.size, 0);
+  assert.equal(map.rasters.size, 0);
+  assert.deepEqual(deleted.sort(), ['raster-texture','tile-texture']);
+});
+
+test('WGS84 UTM inverse projection handles the central meridian', () => {
+  const [lon, lat] = utmToLonLat(500000, 0, 39, true);
+  assert.ok(Math.abs(lon - 51) < 1e-8);
+  assert.ok(Math.abs(lat) < 1e-8);
 });

@@ -14,9 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax check
-        run: node --check demo/mapblood.js
-      - name: Core tests
-        run: node test/core.test.mjs
-      - name: Compressed size budget
-        run: node scripts/check-size.mjs
+          cache: npm
+      - name: Install package dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Syntax, core and API regression tests
+        run: npm run check

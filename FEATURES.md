@@ -16,18 +16,18 @@ displays. Every feature below is judged against that sentence.
 - **Effort** — S: hours to a day · M: a few days · L: a week or more.
 - **Status** — ✅ shipped · 🔨 planned · 💭 later / exploratory.
 
-**Current state (v0.2 foundation, 2026-12-31):** raster basemap tiles,
+**Current state (v0.3 EO adapters, 2026-12-31):** raster basemap tiles,
 smooth pan/zoom, touch pinch/double-tap, parent-tile fallback, tile fade-in,
 bounded ready-texture cache, GeoJSON overlays, HTML markers, controls,
 TypeScript declarations, npm metadata and CI size checks. The Blood core
 remains responsible for Web-Mercator projection and visible-tile math.
 The JS host also exposes pre-rendered raster overlays, direct COG band
-previews via HTTP range requests, date-indexed COG series, swipe comparison,
-pixel inspection, approximate zonal statistics, raster PMTiles and STAC
-search/asset loading. A full Capillary cube adapter and vector MVT renderer
-remain outstanding.
+previews via HTTP range requests (EPSG:4326, EPSG:3857 and WGS84 UTM),
+date-indexed COG series, swipe comparison, pixel inspection, approximate
+zonal statistics, raster PMTiles and STAC search/asset loading. A full
+Capillary cube adapter and vector MVT renderer remain outstanding.
 The CI-enforced gzip budget is **30 KB**; the latest measured JS + WASM
-payload is **17.7 KB gzip**. Browser-level interaction and raster rendering
+payload is **pending CI measurement for v0.3**. Browser-level interaction and raster rendering
 tests remain outstanding.
 
 ---

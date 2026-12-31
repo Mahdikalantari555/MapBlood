@@ -33,6 +33,7 @@ export interface GeoJSONFeature {
   geometry: { type: string; coordinates: unknown };
 }
 export declare function loadCore(url: string | URL): Promise<MapBloodCore>;
+export declare function utmToLonLat(easting:number,northing:number,zone:number,northernHemisphere?:boolean):[number,number];
 export declare class MapBlood {
   constructor(canvas: HTMLCanvasElement, core: MapBloodCore, options?: MapBloodOptions);
   center: [number, number]; zoom: number; attribution: string;

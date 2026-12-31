@@ -56,6 +56,30 @@ function program(gl, fs) {
   return pr;
 }
 
+export function utmToLonLat(easting, northing, zone, northernHemisphere = true) {
+  if (![easting,northing,zone].every(Number.isFinite) || !Number.isInteger(zone) || zone < 1 || zone > 60)
+    throw new TypeError('UTM requires finite coordinates and a zone from 1 to 60');
+  const a = 6378137, eccentricity = 0.08181919084262149, e2 = eccentricity ** 2;
+  const ep2 = e2 / (1 - e2), k0 = 0.9996;
+  const x = easting - 500000;
+  const y = northernHemisphere ? northing : northing - 10000000;
+  const m = y / k0;
+  const mu = m / (a * (1 - e2/4 - 3*e2**2/64 - 5*e2**3/256));
+  const e1 = (1 - Math.sqrt(1-e2)) / (1 + Math.sqrt(1-e2));
+  const phi1 = mu + (3*e1/2 - 27*e1**3/32)*Math.sin(2*mu)
+    + (21*e1**2/16 - 55*e1**4/32)*Math.sin(4*mu)
+    + (151*e1**3/96)*Math.sin(6*mu) + (1097*e1**4/512)*Math.sin(8*mu);
+  const sin = Math.sin(phi1), cos = Math.cos(phi1), tan = Math.tan(phi1);
+  const n1 = a / Math.sqrt(1 - e2*sin*sin), t1 = tan*tan, c1 = ep2*cos*cos;
+  const r1 = a*(1-e2) / Math.pow(1-e2*sin*sin, 1.5), d = x/(n1*k0);
+  const lat = phi1 - (n1*tan/r1)*(d*d/2 - (5+3*t1+10*c1-4*c1*c1-9*ep2)*Math.pow(d,4)/24
+    + (61+90*t1+298*c1+45*t1*t1-252*ep2-3*c1*c1)*Math.pow(d,6)/720);
+  const lon = (d - (1+2*t1+c1)*Math.pow(d,3)/6
+    + (5-2*c1+28*t1-3*c1*c1+8*ep2+24*t1*t1)*Math.pow(d,5)/120) / cos;
+  const centralMeridian = (zone - 1)*6 - 180 + 3;
+  return [centralMeridian + lon*180/Math.PI, lat*180/Math.PI];
+}
+
 export class MapBlood {
   constructor(canvas, core, opts = {}) {
     this.canvas = canvas; this.core = core;
@@ -157,7 +181,11 @@ export class MapBlood {
       const lon = x => x / 6378137 * 180 / Math.PI;
       const lat = y => (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI;
       bounds = [lon(minX), lat(minY), lon(maxX), lat(maxY)];
-    } else throw new Error('COG CRS must be EPSG:4326 or EPSG:3857; reproject the source first');
+    } else if ((keys.ProjectedCSTypeGeoKey >= 32601 && keys.ProjectedCSTypeGeoKey <= 32660) || (keys.ProjectedCSTypeGeoKey >= 32701 && keys.ProjectedCSTypeGeoKey <= 32760)) {
+      const epsg = keys.ProjectedCSTypeGeoKey, zone = epsg % 100, north = epsg < 32700;
+      const corners = [utmToLonLat(minX,minY,zone,north),utmToLonLat(minX,maxY,zone,north),utmToLonLat(maxX,minY,zone,north),utmToLonLat(maxX,maxY,zone,north)];
+      bounds = [Math.min(...corners.map(p=>p[0])),Math.min(...corners.map(p=>p[1])),Math.max(...corners.map(p=>p[0])),Math.max(...corners.map(p=>p[1]))];
+    } else throw new Error('COG CRS must be EPSG:4326, EPSG:3857 or WGS84 UTM (EPSG:32601–32660 / 32701–32760)');
     bounds[1] = Math.max(-85.05112878, bounds[1]); bounds[3] = Math.min(85.05112878, bounds[3]);
     if (!(bounds[0] < bounds[2] && bounds[1] < bounds[3])) throw new Error('COG extent is outside Web Mercator');
     const width = image.getWidth(), height = image.getHeight();
@@ -234,7 +262,7 @@ export class MapBlood {
     layer.inspect = sample;
     layer.zonalStats = zonalStats;
     layer.remove = () => { remove(); URL.revokeObjectURL(objectUrl); };
-    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, valueRange: [lo, hi], bounds, crs: keys.GeographicTypeGeoKey === 4326 ? 'EPSG:4326' : 'EPSG:3857' };
+    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, valueRange: [lo, hi], bounds, crs: keys.GeographicTypeGeoKey === 4326 ? 'EPSG:4326' : keys.ProjectedCSTypeGeoKey === 3857 ? 'EPSG:3857' : `EPSG:${keys.ProjectedCSTypeGeoKey}` };
     return layer;
   }
 
@@ -502,10 +530,15 @@ export class MapBlood {
     for (const t of this.tiles.values()) {
       t.cancelled = true;
       if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
+      if (t.objectUrl) URL.revokeObjectURL(t.objectUrl);
       if (t.tex) this.gl.deleteTexture(t.tex);
     }
+    for (const r of this.rasters.values()) {
+      if (r.image) { r.image.onload = null; r.image.onerror = null; r.image.src = ''; }
+      if (r.texture) this.gl.deleteTexture(r.texture);
+    }
     for (const m of this.markers) m.element.remove();
-    this.tiles.clear(); this.markers.clear(); this.listeners.clear();
+    this.tiles.clear(); this.rasters.clear(); this.markers.clear(); this.listeners.clear();
   }
 
   // Screen pixel -> lon/lat, via the Blood core.

@@ -2,7 +2,7 @@
 
 A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.3 EO adapters in development.** The Blood → WebAssembly projection core and WebGL renderer now include raster basemaps, GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests, raster PMTiles, STAC search, date-indexed COG series, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The renderer core remains small; COG and PMTiles adapters are optional package dependencies.
+**Status: v0.3 EO adapters in development.** The Blood → WebAssembly projection core and WebGL renderer now include raster basemaps, GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), raster PMTiles, STAC search, date-indexed COG series, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The renderer core remains small; COG and PMTiles adapters are optional package dependencies.
 
 ## Why MapBlood
 
