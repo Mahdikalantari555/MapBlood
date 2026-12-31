@@ -54,13 +54,31 @@ export class GlobeView{
   const samples=image.getSamplesPerPixel?.()??1;if(band>=samples)throw RangeError('COG DEM band is outside the available sample range');
   const factor=Math.min(1,maxSize/Math.max(width,height)),outWidth=Math.max(2,Math.round(width*factor)),outHeight=Math.max(2,Math.round(height*factor));
   const raster=await image.readRasters({samples:[band],width:outWidth,height:outHeight,interleave:true});
-  const nodataRaw=image.getGDALNoData?.(),nodata=nodataRaw===null||nodataRaw===undefined?null:Number(nodataRaw);
+  const nodataRaw=options.nodata!==undefined?options.nodata:image.getGDALNoData?.(),nodata=nodataRaw===null||nodataRaw===undefined?null:Number(nodataRaw);
+  const scale=options.scale??1,offset=options.offset??0;if(!Number.isFinite(scale)||scale===0||!Number.isFinite(offset))throw TypeError('COG DEM scale must be finite and non-zero; offset must be finite');
   const values=Array.from(raster,Number),valid=new Array(values.length).fill(true);let min=Infinity,max=-Infinity;
-  for(let i=0;i<values.length;i++){const v=values[i];if(!Number.isFinite(v)||(nodata!==null&&v===nodata)){valid[i]=false;values[i]=NaN;continue;}if(v<min)min=v;if(v>max)max=v;}
+  for(let i=0;i<values.length;i++){const raw=values[i];if(!Number.isFinite(raw)||(nodata!==null&&raw===nodata)){valid[i]=false;values[i]=NaN;continue;}const v=raw*scale+offset;if(!Number.isFinite(v))throw RangeError('COG DEM scale/offset produced a non-finite elevation');values[i]=v;if(v<min)min=v;if(v>max)max=v;}
   if(min===Infinity)throw Error('COG DEM contains no valid elevation samples');
   for(let i=0;i<values.length;i++)if(!valid[i])values[i]=min;
   const terrain=this.setElevationGrid({width:outWidth,height:outHeight,values,valid,bounds:[west,south,east,north],min,max,hillshade:options.hillshade??true,lightAzimuth:options.lightAzimuth,lightAltitude:options.lightAltitude});
-  return {...terrain,sourceWidth:width,sourceHeight:height,previewWidth:outWidth,previewHeight:outHeight,band,crs:'EPSG:4326',nodataMasked:valid.some(v=>!v)};
+  return {...terrain,sourceWidth:width,sourceHeight:height,previewWidth:outWidth,previewHeight:outHeight,band,crs:'EPSG:4326',nodataMasked:valid.some(v=>!v),scale,offset,verticalUnits:options.verticalUnits??null,verticalDatum:options.verticalDatum??null};
+ }
+ async loadCapillaryTerrain(manifest,options={}){
+  if(!manifest||typeof manifest!=='object'||Array.isArray(manifest))throw TypeError('Capillary terrain manifest must be a JSON object');
+  if(manifest.type!=='CapillaryTerrain'||manifest.schemaVersion!=='1.0.0')throw Error('Unsupported CapillaryTerrain manifest type or schemaVersion');
+  const {asset,grid,elevation,provenance}=manifest;
+  if(!asset||typeof asset.href!=='string'||!asset.href.trim()||asset.role!=='elevation'||typeof asset.mediaType!=='string'||!asset.mediaType.toLowerCase().includes('image/tiff'))throw TypeError('Capillary terrain asset must provide href, GeoTIFF mediaType and elevation role');
+  if(!grid||grid.crs!=='EPSG:4326'||!Array.isArray(grid.bounds)||grid.bounds.length!==4||!grid.bounds.every(Number.isFinite)||grid.bounds[0]>=grid.bounds[2]||grid.bounds[1]>=grid.bounds[3]||grid.bounds[0]<-180||grid.bounds[2]>180||grid.bounds[1]<-90||grid.bounds[3]>90)throw TypeError('Capillary terrain grid requires valid EPSG:4326 bounds');
+  if(!elevation||typeof elevation.units!=='string'||!elevation.units.trim()||typeof elevation.verticalDatum!=='string'||!elevation.verticalDatum.trim())throw TypeError('Capillary terrain must declare elevation units and vertical datum');
+  if(elevation.nodata!==undefined&&elevation.nodata!==null&&!Number.isFinite(elevation.nodata))throw TypeError('Capillary terrain NoData must be numeric or null');
+  if(elevation.scale!==undefined&&(!Number.isFinite(elevation.scale)||elevation.scale===0))throw TypeError('Capillary terrain scale must be finite and non-zero');
+  if(elevation.offset!==undefined&&!Number.isFinite(elevation.offset))throw TypeError('Capillary terrain offset must be finite');
+  if(!provenance||typeof provenance.producer!=='string'||!provenance.producer.trim()||typeof provenance.operation!=='string'||!provenance.operation.trim())throw TypeError('Capillary terrain provenance requires producer and operation');
+  const {baseUrl,...renderOptions}=options;let url;try{url=new URL(asset.href,baseUrl).href;}catch{throw TypeError('Capillary terrain asset href must be absolute or resolved with options.baseUrl');}
+  const metadata=await this.loadCOGDEM({...renderOptions,url,nodata:elevation.nodata,scale:elevation.scale??1,offset:elevation.offset??0,verticalUnits:elevation.units,verticalDatum:elevation.verticalDatum});
+  const actual=metadata.bounds,tolerance=Math.max((actual[2]-actual[0])/Math.max(1,metadata.sourceWidth-1),(actual[3]-actual[1])/Math.max(1,metadata.sourceHeight-1))*1.5;
+  if(grid.bounds.some((value,index)=>Math.abs(value-actual[index])>tolerance))throw Error('Capillary terrain grid bounds do not match the COG asset bounds');
+  return {...metadata,manifestType:manifest.type,schemaVersion:manifest.schemaVersion,assetRole:asset.role,provenance:{...provenance}};
  }
  async loadTexture(url){
   if(typeof url!=='string'||!url)throw TypeError('Globe texture URL is required');
