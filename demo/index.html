@@ -51,6 +51,7 @@
 <span id="size"></span></div>
 <div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button><button id="globeToggle" aria-label="Toggle 3D globe">3D</button></div>
 <section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><div class="globe-tools"><input id="globeTextureUrl" type="url" aria-label="Globe imagery URL" placeholder="Equirectangular image URL (2:1)"><button id="loadGlobeTexture">Texture</button><button id="terrainMode" aria-label="Switch globe or planar terrain">Planar terrain</button><input id="globeDemUrl" type="url" aria-label="Elevation COG URL" placeholder="EPSG:4326 DEM COG URL"><button id="loadGlobeDem">Load DEM</button><input id="terrainManifestUrl" type="url" aria-label="Capillary terrain manifest URL" placeholder="Capillary terrain manifest JSON URL"><button id="loadTerrainManifest">Load Capillary terrain</button></div><small>Drag to rotate · wheel to zoom</small></section>
+<div class="nav" aria-label="Map navigation"><button id="zoomIn" data-map-action="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" data-map-action="zoomOut" aria-label="Zoom out">−</button><button id="reset" data-map-action="reset" aria-label="Reset view">⌂</button><button id="locate" data-map-action="locate" aria-label="Locate me">◎</button><button id="fullscreen" data-map-action="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" data-map-action="export" aria-label="Export map">↓</button></div>
 <section class="tools" aria-label="Earth observation tools">
   <details open><summary>Cloud Optimized GeoTIFF</summary>
     <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
@@ -107,6 +108,19 @@
     <label>Scene<select id="stacItems"><option value="">No scenes loaded</option></select></label>
     <label>GeoTIFF asset key<input id="stacAsset" type="text" value="visual"></label>
     <button id="loadStac">Load selected scene</button>
+  </details>
+  <details open><summary>Points, draw, offline · فارسی</summary>
+    <div class="pair"><button id="toggleCluster">Clustering</button><button id="toggleHeat">Heatmap</button></div>
+    <label>CSV points (lon,lat,…)<textarea id="csvText" rows="3">name,lon,lat,ndvi
+Field A,48.27,31.04,0.62
+Field B,48.30,31.02,0.55
+Field C,48.25,31.06,0.48</textarea></label>
+    <button id="loadCsv">Load CSV points</button>
+    <div class="pair"><button id="drawLine">Measure distance</button><button id="drawPolygon">Measure area</button></div>
+    <div class="pair"><button id="offlinePack">Download offline tiles (z11–13)</button><button id="toggleLocale">فارسی / RTL</button></div>
+    <button id="loadSpec">Render from JSON spec</button>
+    <div id="spectral" aria-label="Spectral profile"></div>
+    <small>Optional extras module (not in the core budget): clustering, heatmap, CSV, draw/edit + measurement, offline tile packs, declarative JSON spec, Persian/RTL controls, spectral profile on click (load a COG/RGB layer first).</small>
   </details>
   <div id="toolStatus" class="tool-status" role="status"></div>
 </section>
@@ -349,6 +363,86 @@ osm.onclick = () => { osm.classList.add('on'); sat.classList.remove('on');
   map.setTileUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap contributors');
   document.getElementById('attr').textContent = map.attribution; };
 document.getElementById('map').addEventListener('pointerdown', () => popup.style.display = 'none');
+
+// ---- Optional extras: clustering/heatmap/CSV/draw/offline/RTL/spec ----
+const extras = await import('./extras.js');
+let demoLocale = 'en';
+const samplePoints = { type: 'FeatureCollection', features: Array.from({length: 240}, (_, i) => {
+  const a = i * 2.39996, r = 0.004 + (i % 37) / 37 * 0.055;
+  return { type: 'Feature', properties: { id: i },
+    geometry: { type: 'Point', coordinates: [48.28 + Math.cos(a) * r, 31.03 + Math.sin(a) * r * 0.75] } };
+})};
+let clusterLayer = null, heatLayer = null, csvLayer = null;
+document.getElementById('toggleCluster').onclick = e => {
+  if (clusterLayer) { clusterLayer.remove(); clusterLayer = null; e.target.classList.remove('on'); return; }
+  clusterLayer = extras.addClusterLayer(map, samplePoints, { locale: demoLocale,
+    onPoint: p => say(`Point ${p.properties.id} · ${p.lon.toFixed(4)}, ${p.lat.toFixed(4)}`) });
+  e.target.classList.add('on'); say('Clustering on — click a cluster to zoom in');
+};
+document.getElementById('toggleHeat').onclick = e => {
+  if (heatLayer) { heatLayer.remove(); heatLayer = null; e.target.classList.remove('on'); return; }
+  heatLayer = extras.addHeatmapLayer(map, samplePoints, {});
+  e.target.classList.add('on'); say('Heatmap on');
+};
+document.getElementById('loadCsv').onclick = () => {
+  try {
+    csvLayer?.remove();
+    csvLayer = extras.addCSVLayer(map, document.getElementById('csvText').value,
+      { locale: demoLocale, onPoint: p => say(`${p.properties.name} · NDVI ${p.properties.ndvi}`) });
+    say(`CSV loaded · ${csvLayer.geojson.features.length} points, ${csvLayer.skipped} skipped`);
+  } catch (e) { say(`CSV error: ${e.message}`); }
+};
+const drawTool = extras.createDrawTool(map, { mode: 'line',
+  onChange: ({ measurements }) => say(
+    `Distance ${extras.formatDistance(measurements.length, demoLocale)}` +
+    (measurements.area ? ` · Area ${extras.formatArea(measurements.area, demoLocale)}` : '')),
+  onFinish: f => say(`Finished · ${f.geometry.type} · ${extras.formatDistance(f.properties.lengthMetres, demoLocale)}`) });
+for (const [id, mode] of [['drawLine', 'line'], ['drawPolygon', 'polygon']])
+  document.getElementById(id).onclick = () => {
+    drawTool.setMode(mode); drawTool.start();
+    say(mode === 'line' ? 'Click to add points, Enter/double-click to finish, Esc to cancel'
+      : 'Click polygon vertices, drag to edit, Alt+click deletes, Enter to finish');
+  };
+document.getElementById('offlinePack').onclick = async () => {
+  try {
+    const [w, s2] = map.screenToLonLat(0, map.h), [e2, n] = map.screenToLonLat(map.w, 0);
+    const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const plan = extras.tilePackPlan({ bounds: [w, s2, e2, n],
+      minZoom: 11, maxZoom: 13, tileUrl, maxTiles: 600 });
+    say(`Downloading ${plan.count} offline tiles…`);
+    const result = await extras.downloadTilePack(plan, {
+      onProgress: p => say(`Offline tiles ${p.done + p.failed}/${p.total}`) });
+    map.setTileProvider(extras.offlineTileProvider({ tileUrl, fallbackToNetwork: true }),
+      '© OpenStreetMap contributors (offline pack)');
+    say(`Offline pack ready · ${result.downloaded} tiles, ${result.failed} failed`);
+  } catch (e) { say(`Offline error: ${e.message}`); }
+};
+document.getElementById('toggleLocale').onclick = () => {
+  demoLocale = demoLocale === 'fa' ? 'en' : 'fa';
+  extras.enhanceAccessibility(map, document.body, { locale: demoLocale });
+  document.documentElement.lang = demoLocale;
+  say(demoLocale === 'fa' ? 'رابط فارسی و راست‌به‌چپ فعال شد' : 'English / LTR interface');
+};
+document.getElementById('loadSpec').onclick = async () => {
+  try {
+    const result = await extras.applyMapSpec(map, {
+      version: 1, center: [48.28, 31.03], zoom: 11, locale: demoLocale,
+      layers: [
+        { id: 'spec-clusters', type: 'cluster', data: samplePoints },
+        { id: 'spec-csv', type: 'csv', data: document.getElementById('csvText').value }
+      ]
+    });
+    say(`JSON spec rendered · layers: ${[...result.layers.keys()].join(', ')}`);
+  } catch (e) { say(`Spec error: ${e.message}`); }
+};
+// Spectral profile of the clicked pixel from active COG/RGB layers.
+map.on('click', ({ lon, lat }) => {
+  const handles = [activeRgb, activeCog, activeCube].filter(Boolean);
+  if (!handles.length) return;
+  const profile = extras.spectralProfileFromLayers(handles, lon, lat, { locale: demoLocale });
+  extras.renderSpectralProfile(document.getElementById('spectral'), profile,
+    { locale: demoLocale });
+});
 
 const [js, wasm] = await Promise.all([
   fetch('./mapblood.js').then(r => r.arrayBuffer()),

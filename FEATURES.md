@@ -38,6 +38,8 @@ DEM reprojection, tiled streaming, and 2D/3D camera synchronisation remain plann
 implemented in the current 3D foundation. A vector MVT renderer
 remains outstanding. The CI-enforced gzip budget is **30 KB**; the
 measured JS + WASM payload is **27,479 bytes gzip**
+measured JS + WASM payload is **28,244 bytes gzip** (extras module
+12,680 bytes gzip, optional and outside the core budget)
 (`npm run check:size`, 2026-12-31). Headless-browser smoke verification
 of the demo/Pages build is recorded in TODO.md; full browser
 interaction coverage remains outstanding.
@@ -57,7 +59,7 @@ every EO project currently hand-rolls them.
 | Pixel inspector (real index value + date + coordinates on click) | Shows data, not just colours; researchers trust what they can read | ⭐ | S–M | v0.3 | ✅ (COG handle API; click UI pending) |
 | Uncertainty layer beside the value layer | Calibrated uncertainty as a map product; no map library has it | ⭐ | S (data from Capillary) | v0.3–v0.4 | ✅ (uncertainty COG in CapillaryCube manifests + standalone layer) |
 | Cloud-mask toggle; band-combination presets (false colour, SWIR, …) | The shared language of remote-sensing users | ⭐ | M | v0.4 | ✅ mask toggle + `addCOGRGB` three-band composite with per-band ranges; named presets pending |
-| Spectral profile of the clicked pixel (small band-reflectance chart) | Delights researchers; irrelevant to general users | ⭐ | M | later | 💭 |
+| Spectral profile of the clicked pixel (small band-reflectance chart) | Delights researchers; irrelevant to general users | ⭐ | M | later | ✅ extras (`profileBands` + SVG chart) |
 | STAC search from inside the map (draw a box, find scenes) | Direct bridge from Capillary discovery to MapBlood display | ⭐ | M | v0.4 | 🔨 (bbox/date search + COG asset load implemented; draw-box UI pending) |
 
 ## 2. Speed and lightness
@@ -70,7 +72,7 @@ The measured size advantage only matters if it survives every release.
 | Public, honest benchmark page vs Leaflet/MapLibre (including where they win) | Credibility with the Blood and GIS communities | ⭐ | S | v0.2 | 🔨 |
 | Parent-tile fallback + tile fade-in while loading | No blank or popping map during zoom | ○ | S | v0.2 | 🔨 |
 | Predictive tile prefetch in the direction of movement | The "instant" feeling | ○ | M | v0.3 | 🔨 |
-| Offline / PWA tile cache | Real differentiator for field work and poor connectivity; large scope | ⭐ | L | later | 💭 |
+| Offline / PWA tile cache | Real differentiator for field work and poor connectivity; large scope | ⭐ | L | later | ✅ extras (bounded Cache Storage packs; no service worker) |
 | Optional WebGPU renderer | Good headline, little real benefit for us today; do not rush | ○ | L | later | 💭 |
 
 ## 3. Developer experience
@@ -82,9 +84,9 @@ The reason anyone actually installs it.
 | npm package + CDN, running in three lines | Without this it never enters anyone's shortlist | ○ | S | v0.2 | 🔨 |
 | Leaflet-familiar API (`addLayer`, events, popups) | Migration cost near zero for the largest existing user base | ○ | S–M | v0.2–v0.3 | 🔨 |
 | TypeScript types; docs with live editable examples | Today's baseline; absence means elimination | ○ | M | v0.3 | 🔨 |
-| Declarative JSON map specification | Describe a map as data, not code — exactly what agents and LLMs generate well | ⭐ | M | v0.4 | 🔨 |
+| Declarative JSON map specification | Describe a map as data, not code — exactly what agents and LLMs generate well | ⭐ | M | v0.4 | ✅ extras (`applyMapSpec`, schema in docs/API.md) |
 | Tiny official plugins (controls, measure, draw) instead of a fat core | Keeps the core light while covering the long tail | ○ | M | incremental | 🔨 |
-| React / Vue wrappers | Large audience, separate maintenance; only after the API stabilises | ○ | M | later | 💭 |
+| React / Vue wrappers | Large audience, separate maintenance; only after the API stabilises | ○ | M | later | ✅ separate entry points, no hard dependency |
 
 ## 4. Data and layers
 
@@ -93,9 +95,9 @@ The reason anyone actually installs it.
 | Direct COG reading via HTTP range requests (no tile server) | Cloud raster straight onto the map; changes the game for EO data. Hardest and most valuable technical piece | ⭐ | L | v0.3–v0.4 | 🔨 |
 | PMTiles (whole map in one file, no server) | Matches Blood's single-file philosophy | ⭐ | M | v0.4 | 🔨 (raster archive adapter implemented; vector MVT pending) |
 | Vector tiles (MVT) + minimal style spec + labels | Biggest cost in the project and MapLibre's home ground; rushing it abandons the differentiator, skipping it forever caps the claim | ○ | L | v0.4+ | 🔨 |
-| GeoJSON point clustering and heatmap | Baseline expectation of every Leaflet user | ○ | M | v0.3 | 🔨 |
-| WMS/WMTS layers; CSV points on the map | Matters for institutional and research data, especially Iranian agencies | ○ | S–M | v0.3–v0.4 | ✅ WMS 1.3.0/1.1.1 + WMTS basemaps; CSV points pending |
-| Draw/edit shapes; distance and area measurement | Standard fieldwork tooling | ○ | M | later | 💭 |
+| GeoJSON point clustering and heatmap | Baseline expectation of every Leaflet user | ○ | M | v0.3 | ✅ extras (grid clustering, Gaussian heatmap) |
+| WMS/WMTS layers; CSV points on the map | Matters for institutional and research data, especially Iranian agencies | ○ | S–M | v0.3–v0.4 | ✅ WMS/WMTS basemaps; CSV points in extras (fa/en headers) |
+| Draw/edit shapes; distance and area measurement | Standard fieldwork tooling | ○ | M | later | ✅ extras (vertex edit, fa/en measurement) |
 | Zonal statistics over a drawn polygon via Capillary | Draw on a field, get its NDVI time series — no longer a map, a decision tool | ⭐ | M–L | v0.4 | 🔨 |
 
 ## 5. Interaction and mobile
@@ -107,8 +109,8 @@ Mostly entry tickets, not differentiators — but missing ones are fatal.
 | Touch pinch zoom + double-tap zoom | Without it the map is effectively broken on phones; most urgent single item | ○ | S | v0.2 | 🔨 |
 | Standard controls (scale, attribution, fullscreen, geolocate); HTML markers | Expected furniture | ○ | S | v0.2 | 🔨 |
 | Map state in the URL (centre, zoom, layer, date) | Share "this field on this date" as one link; ⭐ in combination with the time slider | ⭐ | S | v0.3 | 🔨 |
-| Persian / RTL interface and correct Persian labels | MapLibre still struggles here; real advantage for Iranian users | ⭐ | S–M | v0.3 | 🔨 |
-| Keyboard and screen-reader accessibility | Project credibility; cheap if done incrementally | ○ | S | incremental | 🔨 |
+| Persian / RTL interface and correct Persian labels | MapLibre still struggles here; real advantage for Iranian users | ⭐ | S–M | v0.3 | ✅ locale/dir option + extras `applyLocale` |
+| Keyboard and screen-reader accessibility | Project credibility; cheap if done incrementally | ○ | S | incremental | ✅ keyboard nav, ARIA labels, `auditAccessibility`; full mobile audit open |
 | Export current view as image/report (with scale and date) | Directly useful for reports and presentations | ○ | S | v0.3 | 🔨 |
 
 ## 6. Blood and Capillary ecosystem ⭐
@@ -159,7 +161,7 @@ Minimum capabilities for the replacement, with current status:
 | 3 | GeoJSON layer with markers/popups | ✅ popups in v0.1; HTML markers in v0.2 |
 | 4 | Reset-camera button and zoom controls | 🔨 v0.2 (standard controls) |
 | 5 | Full theming to match the site's dark glass/mint design language | 🔨 v0.2 (controls/markers must be styleable, no baked-in look) |
-| 6 | Dependency-free core, light (27,286 B gzip JS+WASM measured 2026-12-31; COG/PMTiles adapters optional) | ✅ measured; guarded by the size-budget CI |
+| 6 | Dependency-free core, light (28,244 B gzip JS+WASM measured 2026-12-31; COG/PMTiles adapters optional) | ✅ measured; guarded by the size-budget CI |
 | 7 | All external APIs free and keyless, working on any network | ✅ by tile-source choice; keep it a hard rule for the demo |
 | 8 | Clean fallback when tiles are unavailable | 🔨 v0.2 (parent-tile fallback + fade-in; no broken/blank panel) |
 
@@ -234,3 +236,12 @@ swap.
   adapter implemented with demo controls and unit tests. GitHub Pages
   site generated into `docs/` (`scripts/build-docs.mjs`, CNAME
   mapblood.bloodpkgs.org). Measured core payload 27,286 bytes gzip.
+
+- 2026-12-31 — Extras phases on branch `phases-bcd` (local, unpushed):
+  clustering, heatmap, CSV, declarative JSON spec, Persian/RTL,
+  spectral profile, draw/edit + measurement, offline tile packs,
+  React/Vue wrappers and accessibility fixes shipped as optional
+  modules so the core stays under the 30 KB gzip budget
+  (28,244 bytes). COG range/CORS verified against real Sentinel-2 L2A
+  and Mapzen terrain COGs (docs/API.md). MVT/vector styling
+  deliberately skipped: too large to verify honestly in this pass.
