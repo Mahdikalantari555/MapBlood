@@ -229,9 +229,11 @@ test('3D elevation grid validates dimensions and values without a browser', () =
   const metadata = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40] });
   assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40, renderedCells: 1, validVertices: 4 });
   assert.equal(globe.terrain.count, 6);
+  assert.equal(metadata.hillshade, false);
   const masked = globe.setElevationGrid({ width: 2, height: 2, values: [10, 20, 30, 40], valid: [true, true, false, true] });
   assert.equal(masked.renderedCells, 0); assert.equal(globe.terrain.count, 0);
   assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, 3, 4], valid: [true] }), /validity mask/);
+  assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, 3, 4], hillshade: true, lightAltitude: 100 }), /Hillshade azimuth/);
   assert.throws(() => globe.setElevationGrid({ width: 1, height: 2, values: [1, 2] }), /width\/height/);
   assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, NaN, 4] }), /finite/);
   assert.throws(() => globe.setElevationGrid({ width: 257, height: 256, values: new Float32Array(257 * 256) }), /65,536/);
