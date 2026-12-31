@@ -18,3 +18,17 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Syntax, core and API regression tests
         run: npm run check
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Chromium for the headless smoke test
+        # Playwright is used only to fetch a browser binary into
+        # ~/.cache/ms-playwright; the test itself is dependency-free
+        # (scripts/browser-test.mjs drives Chromium over CDP).
+        run: npx -y playwright@1.49.1 install --with-deps chromium
+      - name: Demo, WebGPU-fallback and benchmark smoke test
+        run: node scripts/browser-test.mjs

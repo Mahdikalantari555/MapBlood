@@ -9,8 +9,8 @@ const html = await readFile(new URL('demo/index.html', root), 'utf8');
 await writeFile(new URL('docs/index.html', root), html);
 await copyFile(new URL('demo/mapblood.js', root), new URL('docs/mapblood.js', root));
 await copyFile(new URL('demo/globe.js', root), new URL('docs/globe.js', root));
-for (const file of ['extras.js', 'react.js', 'vue.js'])
+for (const file of ['extras.js', 'react.js', 'vue.js', 'webgpu.js', 'bloodgeo.js', 'benchmark.html'])
   await copyFile(new URL(`demo/${file}`, root), new URL(`docs/${file}`, root));
 await copyFile(new URL('demo/core.wasm', root), new URL('docs/core.wasm', root));
 await writeFile(new URL('docs/CNAME', root), 'mapblood.bloodpkgs.org\n');
-console.log('docs/ regenerated from demo/ (index.html, mapblood.js, globe.js, extras.js, react.js, vue.js, core.wasm, CNAME)');
+console.log('docs/ regenerated from demo/ (index.html, mapblood.js, globe.js, extras.js, react.js, vue.js, webgpu.js, bloodgeo.js, benchmark.html, core.wasm, CNAME)');

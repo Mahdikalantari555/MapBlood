@@ -390,3 +390,59 @@ servers without `Accept-Ranges` or CORS will still fail in the
 browser, and `addCOGLayer` reads a bounded preview, not tiled
 streaming. Landsat Collection 2 assets on Earth Search are `s3://`
 (requester-pays style) and were not browser-verified.
+
+## Optional WebGPU renderer (`mapblood/webgpu`)
+
+`demo/webgpu.js` is an optional raster-tile renderer on a WebGPU canvas,
+separate from the core so WebGL users pay nothing for it. It reuses the
+Blood core's tile math and mirrors MapBlood's view formulas, parent-tile
+fallback and tile-provider contract, but it is a basemap renderer only:
+COG/RGB/uncertainty layers, GeoJSON and markers stay on WebGL.
+
+```js
+import { probeWebGPU, createWebGPURenderer, WebGPUUnavailableError } from 'mapblood/webgpu';
+
+const probe = await probeWebGPU(); // { supported, reason, adapterInfo }
+try {
+  const renderer = await createWebGPURenderer(canvas, core, {
+    center: map.center, zoom: map.zoom, tileUrl: map.tileUrl,
+    onDeviceLost: reason => { /* fall back to WebGL */ },
+  });
+  renderer.setView([48.28, 31.03], 11);
+  // renderer.getView() / panBy() / setZoom() / setTileUrl() /
+  // setTileProvider() / stats { frames, tilesDrawn, tilesReady } / destroy()
+} catch (error) {
+  if (error instanceof WebGPUUnavailableError) {
+    // No navigator.gpu, no adapter/device, or no WebGPU context:
+    // error.reason says which. Keep the WebGL map.
+  }
+}
+```
+
+The canvas must not already hold a WebGL/2D context (a canvas has one
+context type), so a toggle uses a second, stacked canvas and syncs the
+view across — see the demo's “WebGPU renderer” button. Cross-origin
+tiles need CORS, exactly as with WebGL textures.
+
+## blood-geo / duckblood adapter (`mapblood/bloodgeo`)
+
+`addBloodGeo(map, source, options)` routes blood-geo outputs (GeoJSON,
+GeoJSONSeq, COG, raster PMTiles) to the matching MapBlood entry point
+and rejects vector-PMTiles/FlatGeobuf/GeoPackage/Shapefile/MBTiles/
+GeoParquet with the supported export to use instead. Assessment,
+limits and verification status: `docs/BLOODGEO.md`.
+
+## Benchmark page and browser tests
+
+`docs/benchmark.html` (also `demo/benchmark.html`, linked from the demo)
+measures payload sizes, WASM core-math timing and WebGL/WebGPU tile-pan
+frame rate live in the visitor's browser, next to the published
+Leaflet/MapLibre size snapshot in `docs/BENCHMARK.md`. It claims no
+rendering-speed comparison against those libraries.
+
+`node scripts/browser-test.mjs` is a dependency-free headless-Chromium
+smoke test (demo load, WebGPU probe + renderer toggle with WebGL
+fallback, benchmark run) driven over CDP; it needs a Chromium binary
+from `npx playwright install chromium` or `CHROMIUM_PATH`, and runs in
+CI as the `browser` job. Headless Chromium may legitimately lack
+WebGPU — the test reports that instead of failing.

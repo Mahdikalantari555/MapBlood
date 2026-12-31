@@ -28,6 +28,8 @@
   button{background:#1d2129;color:#eee;border:1px solid #333a45;border-radius:8px;
          padding:7px 14px;cursor:pointer;font:inherit}
   button.on{background:#c62f3b;border-color:#c62f3b}
+  .bar a{background:#1d2129;color:#eee;border:1px solid #333a45;border-radius:8px;
+         padding:7px 14px;text-decoration:none}
   .attr{position:absolute;right:8px;bottom:6px;color:#cfd6df;font-size:11px;z-index:2;
         background:rgba(20,23,28,.65);padding:2px 6px;border-radius:4px}
   .badge{position:absolute;left:12px;bottom:12px;color:#eee;z-index:2;
@@ -46,6 +48,8 @@
 <div class="bar">
   <button id="sat" class="on">Satellite</button>
   <button id="osm">Streets</button>
+  <button id="rendererToggle" aria-pressed="false">WebGPU renderer</button>
+  <a href="./benchmark.html">Benchmark</a>
 </div>
 <div class="badge"><b>MapBlood</b> v0.3 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
@@ -173,6 +177,49 @@ document.getElementById('attr').textContent = map.attribution;
 map.restoreUrlState();
 const toolStatus = document.getElementById('toolStatus');
 const say = message => { toolStatus.textContent = message; };
+
+// ---- Optional WebGPU renderer toggle (falls back to WebGL) ----
+// A canvas holds one context type, so WebGPU gets a second stacked
+// canvas; the view is synced across in both directions. EO layers,
+// GeoJSON and markers stay on the WebGL renderer.
+let gpuRenderer = null, gpuCanvas = null;
+document.getElementById('rendererToggle').onclick = async e => {
+  const button = e.currentTarget;
+  if (gpuRenderer) {
+    const view = gpuRenderer.getView();
+    gpuRenderer.destroy(); gpuRenderer = null;
+    gpuCanvas.remove(); gpuCanvas = null;
+    document.getElementById('map').style.visibility = 'visible';
+    map.setView(view.center, view.zoom);
+    button.classList.remove('on'); button.setAttribute('aria-pressed', 'false');
+    button.textContent = 'WebGPU renderer';
+    say('WebGL renderer active');
+    return;
+  }
+  try {
+    const { createWebGPURenderer } = await import('./webgpu.js');
+    gpuCanvas = document.createElement('canvas');
+    gpuCanvas.id = 'mapgpu';
+    gpuCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1';
+    document.getElementById('map').after(gpuCanvas);
+    gpuRenderer = await createWebGPURenderer(gpuCanvas, core, {
+      center: map.center, zoom: map.zoom,
+      tileUrl: map.tileUrlBuilder || map.tileProvider ? undefined : map.tileUrl,
+      tileProvider: map.tileProvider || (map.tileUrlBuilder
+        ? async (z, x, y) => { const r = await fetch(map.tileUrlBuilder(z, x, y)); if (!r.ok) throw new Error('tile ' + r.status); return r.blob(); }
+        : undefined),
+      onTileError: () => say('Some WebGPU tiles could not be loaded'),
+      onDeviceLost: reason => say('WebGPU device lost: ' + reason + ' — toggle back to WebGL'),
+    });
+    document.getElementById('map').style.visibility = 'hidden';
+    button.classList.add('on'); button.setAttribute('aria-pressed', 'true');
+    button.textContent = 'WebGL renderer';
+    say('WebGPU renderer active (raster basemap only; EO layers stay on WebGL)');
+  } catch (error) {
+    gpuCanvas?.remove(); gpuCanvas = null; gpuRenderer = null;
+    say('WebGPU unavailable, staying on WebGL: ' + error.message);
+  }
+};
 let globeView = null;
 document.getElementById('globeToggle').onclick = async () => {
   const panel = document.getElementById('globePanel'); panel.hidden = !panel.hidden;

@@ -127,3 +127,37 @@ not load in that headless run, so tile rendering was not re-verified
 there. Still open: MVT/vector styling (deliberately skipped — large;
 a partial fake would be worse), browser integration tests,
 benchmark page, npm publication, personal-site dogfooding.
+
+## 2026-12-31 — WebGPU, benchmark page, browser CI, blood-geo adapter (branch feat-webgpu)
+
+Implemented, **verification pending** (boxes above stay unchecked until
+the checks below actually run):
+
+- Optional WebGPU raster-tile renderer (`demo/webgpu.js`, entry point
+  `mapblood/webgpu`): feature detection, `WebGPUUnavailableError`
+  fallback contract, parent-tile fallback, pan/wheel/keyboard, demo
+  toggle syncing the view with the WebGL map. EO layers stay on WebGL.
+- Interactive benchmark page (`demo/benchmark.html` +
+  `docs/benchmark.html`, linked from the demo): payload sizes, WASM
+  core-math timing and WebGL/WebGPU pan fps measured live in the
+  visitor's browser; Leaflet/MapLibre shown only as the published
+  BENCHMARK.md size snapshot. No invented numbers.
+- Browser integration smoke test (`scripts/browser-test.mjs`,
+  dependency-free CDP driver; demo load, WebGPU probe/toggle fallback,
+  benchmark run) plus a `browser` CI job that fetches Chromium via
+  `npx playwright install`. Desktop/mobile interaction coverage is
+  still broader than this smoke test.
+- blood-geo/duckblood adapter (`demo/bloodgeo.js`, entry point
+  `mapblood/bloodgeo`, assessment in `docs/BLOODGEO.md`): routes
+  GeoJSON/GeoJSONSeq/COG/raster-PMTiles outputs to existing MapBlood
+  entry points; vector MVT archives and FlatGeobuf/GeoPackage/
+  Shapefile/MBTiles/GeoParquet are rejected with the exact supported
+  export instead. Real blood-geo-produced fixture rendering unverified.
+- Node unit tests for the GPU-free WebGPU surface and the adapter
+  routing (`test/webgpu.test.mjs`, `test/bloodgeo.test.mjs`), wired
+  into `npm test` / `npm run check`.
+
+Still to verify before checking any box above: `npm run check`,
+`node scripts/browser-test.mjs` with a local Chromium (WebGPU may be
+unavailable headless — that must be reported, not assumed), and the
+WebGPU renderer on a real GPU browser.
