@@ -33,8 +33,9 @@ map; the core renderer stays dependency-free. The first optional 3D
 foundation is now implemented on a separate canvas: a stylised globe,
 pointer rotation, wheel zoom, regular-grid elevation surfaces, and
 EPSG:4326 COG DEM preview loading (max 256×256, NoData cells masked, CPU hillshade).
-Projected DEM reprojection, terrain LOD, hillshade, globe imagery and
-2D/3D camera synchronisation remain planned. A vector MVT renderer
+Projected DEM reprojection, terrain LOD and 2D/3D camera synchronisation
+remain planned; equirectangular globe imagery textures and hillshade are
+implemented in the current 3D foundation. A vector MVT renderer
 remains outstanding. The CI-enforced gzip budget is **30 KB**; the
 measured JS + WASM payload is **27,286 bytes gzip**
 (`npm run check:size`, 2026-12-31). Headless-browser smoke verification
