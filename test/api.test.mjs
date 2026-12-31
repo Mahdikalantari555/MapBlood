@@ -233,3 +233,11 @@ test('3D elevation grid validates dimensions and values without a browser', () =
   assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, NaN, 4] }), /finite/);
   assert.throws(() => globe.setElevationGrid({ width: 257, height: 256, values: new Float32Array(257 * 256) }), /65,536/);
 });
+
+
+test('COG DEM adapter validates options before network or decoder work', async () => {
+  const globe = Object.create(GlobeView.prototype);
+  await assert.rejects(() => globe.loadCOGDEM({}), /url is required/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', band: -1 }), /non-negative/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
+});
