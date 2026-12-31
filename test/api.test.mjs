@@ -219,3 +219,17 @@ test('addCOGRGB and addCapillaryCube validate before loading adapters', async ()
 test('3D globe is exposed as an optional lazy-loaded API', () => {
   assert.equal(typeof MapBlood.prototype.createGlobe, 'function');
 });
+
+import { GlobeView } from '../demo/globe.js';
+
+test('3D elevation grid validates dimensions and values without a browser', () => {
+  const globe = Object.create(GlobeView.prototype);
+  globe.gl = { deleteBuffer() {} }; globe.elevationScale = 0.00002;
+  globe.upload = mesh => ({ p: mesh.p, c: mesh.c, i: mesh.i, count: mesh.i.length }); globe.render = () => {};
+  const metadata = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40] });
+  assert.deepEqual(metadata, { width: 2, height: 2, bounds: [48, 30, 49, 31], min: 10, max: 40 });
+  assert.equal(globe.terrain.count, 6);
+  assert.throws(() => globe.setElevationGrid({ width: 1, height: 2, values: [1, 2] }), /width\/height/);
+  assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, NaN, 4] }), /finite/);
+  assert.throws(() => globe.setElevationGrid({ width: 257, height: 256, values: new Float32Array(257 * 256) }), /65,536/);
+});
