@@ -219,8 +219,7 @@ document.getElementById('loadUncertainty').onclick = async () => {
 };
 document.getElementById('loadSeries').onclick = async () => {
   try {
-    const frames=document.getElementById('seriesFrames').value.split(/\r?
-/).map(s=>s.trim()).filter(Boolean).map(line=>{const i=line.indexOf(',');if(i<1)throw new Error('Each line must be date,url');return {date:line.slice(0,i).trim(),url:line.slice(i+1).trim()};});
+    const frames=document.getElementById('seriesFrames').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map(line=>{const i=line.indexOf(',');if(i<1)throw new Error('Each line must be date,url');return {date:line.slice(0,i).trim(),url:line.slice(i+1).trim()};});
     if(activeSeries) activeSeries.remove();
     activeSeries=await map.addCOGSeries({id:'demo-temporal-series',frames});
     const slider=document.getElementById('seriesDate');slider.min=0;slider.max=activeSeries.dates.length-1;slider.value=0;
