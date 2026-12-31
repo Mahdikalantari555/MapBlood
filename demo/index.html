@@ -33,13 +33,14 @@
   <button id="sat" class="on">Satellite</button>
   <button id="osm">Streets</button>
 </div>
-<div class="badge"><b>MapBlood</b> v0.1 — Blood core in WebAssembly + WebGL<br>
+<div class="badge"><b>MapBlood</b> v0.2 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
 <div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button></div>
 <div class="scale" id="scale"></div><div class="status" id="status" role="status">Loading map…</div>
 <div class="attr" id="attr"></div>
 <div id="popup"></div>
 <script type="module">
+let tileError = false;
 addEventListener('error', e => { document.getElementById('size').textContent = 'ERR ' + e.message; });
 import { loadCore, MapBlood } from './mapblood.js';
 
@@ -51,7 +52,7 @@ const map = new MapBlood(document.getElementById('map'), core, {
     ? './tiles-local/{z}/{x}/{y}.jpg'
     : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   attribution: 'Esri World Imagery',
-  onTileError() { document.getElementById('status').textContent = 'Some map tiles could not be loaded'; },
+  onTileError() { tileError = true; document.getElementById('status').textContent = 'Some map tiles could not be loaded'; },
   onClickFeature(f, px, py) {
     popup.style.display = 'block';
     popup.style.left = px + 12 + 'px'; popup.style.top = py + 12 + 'px';
@@ -94,7 +95,7 @@ setInterval(() => {
   const ready = [...map.tiles.values()].filter(t => t.ready).length;
   document.getElementById('attr').textContent =
     `${map.attribution} | tiles ${ready}/${map.tiles.size} zoom ${map.zoom.toFixed(2)}`;
-  document.getElementById('status').textContent = ready ? `Zoom ${map.zoom.toFixed(1)} · ${ready} tiles` : 'Loading map tiles…';
+  document.getElementById('status').textContent = tileError ? 'Some map tiles could not be loaded' : ready ? `Zoom ${map.zoom.toFixed(1)} · ${ready} tiles` : 'Loading map tiles…';
   const metres = 156543.03392 * Math.cos(map.center[1] * Math.PI / 180) / (2 ** map.zoom) * 100;
   document.getElementById('scale').textContent = `100 px ≈ ${metres >= 1000 ? (metres/1000).toFixed(1)+' km' : Math.round(metres)+' m'}`;
 }, 500);

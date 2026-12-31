@@ -81,7 +81,6 @@ export class MapBlood {
     this.resize();
     this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
     this.resizeObserver?.observe(canvas);
-    this.raf = requestAnimationFrame(() => this.frame());
   }
 
   resize() {
