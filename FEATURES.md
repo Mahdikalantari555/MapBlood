@@ -29,7 +29,12 @@ zonal statistics, raster PMTiles, STAC search/asset loading, WMS
 stretches, and a CapillaryCube manifest adapter (variable, date-indexed
 frames, SCL mask, uncertainty layer). The demo resolves the optional
 `geotiff`/`pmtiles` adapter dependencies through a pinned CDN import
-map; the core renderer stays dependency-free. A vector MVT renderer
+map; the core renderer stays dependency-free. The first optional 3D
+foundation is now implemented on a separate canvas: a stylised globe,
+pointer rotation, wheel zoom, regular-grid elevation surfaces, and
+EPSG:4326 COG DEM preview loading (max 256×256, NoData cells masked).
+Projected DEM reprojection, terrain LOD, hillshade, globe imagery and
+2D/3D camera synchronisation remain planned. A vector MVT renderer
 remains outstanding. The CI-enforced gzip budget is **30 KB**; the
 measured JS + WASM payload is **27,286 bytes gzip**
 (`npm run check:size`, 2026-12-31). Headless-browser smoke verification
