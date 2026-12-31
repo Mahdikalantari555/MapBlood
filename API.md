@@ -39,6 +39,8 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
 | `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
 | `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
+| `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
+| `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
 | `searchSTAC(endpoint, query)` / `addSTACItem(item)` | Search a STAC API and display a GeoTIFF asset. |
 | `restoreUrlState()` | Restore centre and zoom from the URL query string. |
 | `exportImage(options?)` | Export the current canvas as PNG, JPEG or WebP. |
@@ -124,7 +126,7 @@ MapBlood does not impose marker visuals. HTML markers are ordinary DOM elements 
 
 ## Direct Cloud Optimized GeoTIFF (COG)
 
-`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support is limited to EPSG:4326 and EPSG:3857 images. Reproject other CRSs before loading. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
+`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support includes EPSG:4326, EPSG:3857 and WGS84 UTM zones (EPSG:32601–32660 / 32701–32760). Other projected CRSs must be reprojected before loading. Reproject other CRSs before loading. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
 
 ```js
 const cwc = await map.addCOGLayer({
@@ -132,6 +134,8 @@ const cwc = await map.addCOGLayer({
   band: 0, valueRange: [0, 1.5], maxSize: 2048, opacity: 0.85
 });
 console.log(cwc.metadata, cwc.inspect(48.28, 31.03));
+const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
+// { count, min, max, mean, standardDeviation, band, approximate: true }
 const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
 // { count, min, max, mean, standardDeviation, band, approximate: true }
 const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
