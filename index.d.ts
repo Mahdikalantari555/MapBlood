@@ -5,7 +5,7 @@ export interface MapBloodCore {
 }
 export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; valid?:ArrayLike<boolean>; bounds?:[number,number,number,number]; min?:number; max?:number; }
 export interface COGDEMOptions { url:string; band?:number; maxSize?:number; }
-export interface COGDEMMetadata { width:number; height:number; bounds:number[]; min:number; max:number; sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataFilled:boolean; }
+export interface COGDEMMetadata { width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; }
 export interface GlobeOptions { yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
 export interface GlobeView { setElevationGrid(grid:ElevationGrid):{width:number;height:number;bounds:number[];min:number;max:number;renderedCells:number;validVertices:number}; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; render():void; dispose():void; }
 export interface MapBloodOptions {
