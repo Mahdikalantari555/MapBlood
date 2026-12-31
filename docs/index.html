@@ -50,7 +50,7 @@
 <div class="badge"><b>MapBlood</b> v0.3 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
 <div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button><button id="globeToggle" aria-label="Toggle 3D globe">3D</button></div>
-<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><div class="globe-tools"><input id="globeTextureUrl" type="url" aria-label="Globe imagery URL" placeholder="Equirectangular image URL (2:1)"><button id="loadGlobeTexture">Texture</button><input id="globeDemUrl" type="url" aria-label="Elevation COG URL" placeholder="EPSG:4326 DEM COG URL"><button id="loadGlobeDem">Load DEM</button></div><small>Drag to rotate · wheel to zoom</small></section>
+<section id="globePanel" class="globe-panel" hidden><canvas id="globeCanvas" aria-label="Interactive 3D globe"></canvas><div class="globe-tools"><input id="globeTextureUrl" type="url" aria-label="Globe imagery URL" placeholder="Equirectangular image URL (2:1)"><button id="loadGlobeTexture">Texture</button><button id="terrainMode" aria-label="Switch globe or planar terrain">Planar terrain</button><input id="globeDemUrl" type="url" aria-label="Elevation COG URL" placeholder="EPSG:4326 DEM COG URL"><button id="loadGlobeDem">Load DEM</button></div><small>Drag to rotate · wheel to zoom</small></section>
 <section class="tools" aria-label="Earth observation tools">
   <details open><summary>Cloud Optimized GeoTIFF</summary>
     <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
@@ -167,6 +167,12 @@ document.getElementById('globeToggle').onclick = async () => {
     catch (error) { panel.hidden = true; say('3D globe error: ' + error.message); }
   }
 };
+document.getElementById('terrainMode').onclick = () => {
+  if (!globeView) return say('Open the 3D view first');
+  const mode = globeView.setMode(globeView.mode === 'globe' ? 'planar' : 'globe');
+  document.getElementById('terrainMode').textContent = mode === 'globe' ? 'Planar terrain' : 'Globe';
+  say(mode === 'planar' ? 'Planar 3D terrain mode' : '3D globe mode');
+};
 document.getElementById('loadGlobeTexture').onclick = async () => {
   try { if (!globeView) throw new Error('Open the 3D globe first'); const texture = await globeView.loadTexture(document.getElementById('globeTextureUrl').value); say(`Globe texture loaded · ${texture.width}×${texture.height}`); }
   catch (error) { say('Globe texture error: ' + error.message); }
@@ -213,7 +219,8 @@ document.getElementById('loadUncertainty').onclick = async () => {
 };
 document.getElementById('loadSeries').onclick = async () => {
   try {
-    const frames=document.getElementById('seriesFrames').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map(line=>{const i=line.indexOf(',');if(i<1)throw new Error('Each line must be date,url');return {date:line.slice(0,i).trim(),url:line.slice(i+1).trim()};});
+    const frames=document.getElementById('seriesFrames').value.split(/\r?
+/).map(s=>s.trim()).filter(Boolean).map(line=>{const i=line.indexOf(',');if(i<1)throw new Error('Each line must be date,url');return {date:line.slice(0,i).trim(),url:line.slice(i+1).trim()};});
     if(activeSeries) activeSeries.remove();
     activeSeries=await map.addCOGSeries({id:'demo-temporal-series',frames});
     const slider=document.getElementById('seriesDate');slider.min=0;slider.max=activeSeries.dates.length-1;slider.value=0;
