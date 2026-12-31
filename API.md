@@ -32,7 +32,16 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `setZoom(zoom, anchor?)` | Zoom around a screen-pixel anchor. |
 | `zoomIn()` / `zoomOut()` | Change zoom by one level. |
 | `resetView()` | Restore the initial centre and zoom. |
-| `setTileUrl(template, attribution?)` | Change raster source and clear cached textures. |
+| `setTileUrl(template, attribution?)` | Change raster source and clear cached textures without removing overlays. |
+| `setPMTiles(url, options?)` | Read raster tiles from a remote PMTiles archive using HTTP range requests. |
+| `addCOGLayer(options)` | Read a COG band over HTTP range requests and render a bounded preview. |
+| `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
+| `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
+| `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
+| `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
+| `searchSTAC(endpoint, query)` / `addSTACItem(item)` | Search a STAC API and display a GeoTIFF asset. |
+| `restoreUrlState()` | Restore centre and zoom from the URL query string. |
+| `exportImage(options?)` | Export the current canvas as PNG, JPEG or WebP. |
 | `addLayer(geojson)` | Add a GeoJSON Feature or FeatureCollection; returns `remove()`. |
 | `addGeoJSON(geojson)` | Append GeoJSON features. |
 | `setGeoJSON(geojson)` | Replace all GeoJSON features. |
@@ -113,10 +122,59 @@ Mouse drag and wheel zoom are supported. Pointer Events provide touch dragging, 
 
 MapBlood does not impose marker visuals. HTML markers are ordinary DOM elements and can be styled with CSS. The demo controls are also ordinary HTML and can be replaced or themed by an embedding application.
 
+## Direct Cloud Optimized GeoTIFF (COG)
+
+`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support is limited to EPSG:4326 and EPSG:3857 images. Reproject other CRSs before loading. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
+
+```js
+const cwc = await map.addCOGLayer({
+  id: 'cwc', url: 'https://example.org/cwc-cog.tif',
+  band: 0, valueRange: [0, 1.5], maxSize: 2048, opacity: 0.85
+});
+console.log(cwc.metadata, cwc.inspect(48.28, 31.03));
+const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
+// { count, min, max, mean, standardDeviation, band, approximate: true }
+const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
+// { count, min, max, mean, standardDeviation, band, approximate: true }
+```
+
+## PMTiles
+
+Install the package dependency and point MapBlood at a raster PMTiles archive. The archive server must support HTTP byte-range requests and CORS when cross-origin.
+
+```js
+await map.setPMTiles('https://example.org/imagery.pmtiles', {
+  attribution: 'Imagery provider'
+});
+```
+
+Only raster PNG/JPEG/WebP PMTiles are accepted by this adapter; vector MVT archives are not decoded by this renderer.
+
+## STAC
+
+```js
+const items = await map.searchSTAC('https://earth-search.aws.element84.com/v1', {
+  collections: ['sentinel-2-l2a'],
+  bbox: [48.1, 30.8, 48.5, 31.2],
+  datetime: '2024-06-01/2024-06-30',
+  limit: 10
+});
+const layer = await map.addSTACItem(items[0], { assetKey: 'visual' });
+```
+
+STAC discovery uses the API's `/search` endpoint. Asset loading requires a GeoTIFF asset with a supported CRS and accessible CORS/range responses. Authentication headers and signed-URL refresh are not yet built into the adapter.
+
+## URL state and export
+
+Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Call `restoreUrlState()` after constructing the map to restore it. `exportImage()` resolves to a Blob and supports PNG, JPEG and WebP.
+
 ## Current limitations
 
 - GeoJSON rendering currently draws points, lines and polygon outer rings with a fixed renderer style.
 - Feature hit-testing currently targets point geometries.
 - Tile requests are cached in memory; this is not an offline cache.
 - Parent-tile fallback is a visual loading fallback, not a substitute for failed source coverage at every zoom.
-- WebGL context-loss recovery, vector tiles, labels, terrain and COG support are not implemented yet.
+- COG previews currently support EPSG:4326 and EPSG:3857; tiled multiresolution streaming and authenticated signed-URL refresh are pending.
+- PMTiles currently supports raster PNG/JPEG/WebP archives only; MVT decoding is pending.
+- Zonal statistics are approximate over the bounded preview grid.
+- Vector styling, labels, terrain and full browser integration tests are not implemented yet.
