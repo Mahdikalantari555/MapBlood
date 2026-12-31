@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MapBlood benchmark — measured in your browser</title>
+<meta name="description" content="Interactive MapBlood benchmark: core-math timing, payload sizes and tile-render frame rate measured live in your browser, next to the published Leaflet/MapLibre size snapshot.">
+<style>
+  body{margin:0 auto;max-width:880px;padding:24px 16px 64px;background:#14171c;color:#edf2f7;
+       font:15px/1.55 system-ui,sans-serif}
+  h1 b{color:#ff5a66} h2{margin-top:36px} a{color:#9fe6c6}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}
+  th,td{border:1px solid #39414d;padding:7px 10px;text-align:left}
+  th{background:#1d2129} td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  button{background:#c62f3b;border:1px solid #c62f3b;color:#fff;border-radius:8px;
+         padding:9px 18px;cursor:pointer;font:inherit}
+  button:disabled{opacity:.5;cursor:wait}
+  .note{color:#9eabb9;font-size:13px}
+  canvas.map{width:100%;height:320px;display:block;background:#101923;border:1px solid #39414d;border-radius:10px}
+  pre{background:#0f1319;border:1px solid #39414d;border-radius:10px;padding:12px;overflow:auto;font-size:12px}
+  .status{color:#a9e4c7;min-height:1.4em}
+</style>
+</head>
+<body>
+<h1><b>MapBlood</b> benchmark</h1>
+<p>Everything in the “measured here” columns is measured <em>live in this
+browser, on this machine, when you press the button</em> — nothing is
+hard-coded. The Leaflet/MapLibre columns are the published snapshot from
+<a href="https://github.com/Mahdikalantari555/MapBlood/blob/main/docs/BENCHMARK.md">docs/BENCHMARK.md</a>
+(measured 2026-12-31, gzip-9, pinned versions), shown for size context
+only. No rendering-speed comparison against Leaflet/MapLibre is claimed:
+their per-frame work is not the same operation, and a fair harness with
+identical tiles/viewport/pan script does not exist yet.</p>
+<p><button id="runAll">Run all measurements</button></p>
+<p class="status" id="status" role="status">Idle. The render test pans a map over locally generated tiles (no network).</p>
+
+<h2>1 · Payload size</h2>
+<table>
+  <thead><tr><th>Library</th><th>Counted</th><th class="num">Raw</th><th class="num">Gzip</th><th>Source</th></tr></thead>
+  <tbody id="sizeRows">
+    <tr><td>MapBlood core</td><td>mapblood.js + core.wasm</td><td class="num" id="mbRaw">—</td><td class="num" id="mbGzip">—</td><td>measured here</td></tr>
+    <tr><td>MapBlood WebGPU module (optional)</td><td>webgpu.js</td><td class="num" id="gpuRaw">—</td><td class="num" id="gpuGzip">—</td><td>measured here</td></tr>
+    <tr><td>Leaflet 1.9.4</td><td>leaflet.js + leaflet.css</td><td class="num">162,358 B</td><td class="num">45,956 B</td><td>published snapshot, gzip-9</td></tr>
+    <tr><td>MapLibre GL JS 6.23.1</td><td>main + CSS</td><td class="num">1,112,133 B</td><td class="num">280,474 B</td><td>published snapshot, gzip-9</td></tr>
+    <tr><td>MapLibre GL JS 6.23.1</td><td>main + worker + CSS</td><td class="num">1,618,969 B</td><td class="num">424,668 B</td><td>published snapshot, gzip-9</td></tr>
+  </tbody>
+</table>
+<p class="note">Live gzip uses the browser’s CompressionStream at its
+default level, so it is close to but not identical with the snapshot’s
+gzip-9 numbers. Optional COG/PMTiles adapter code (geotiff/pmtiles) is
+excluded for MapBlood, and plugin code is excluded for Leaflet/MapLibre —
+core vs core, as in BENCHMARK.md.</p>
+
+<h2>2 · Core-math timing</h2>
+<p>Per frame the Blood/WASM core enumerates visible tiles and projects the
+centre. This times <code>visibleTiles</code> (1600×900 viewport, zoom 12)
+plus one <code>project</code> per iteration, median of 5 runs — the same
+operation as the Node bench in BENCHMARK.md (0.58 µs/frame there).</p>
+<table><tbody>
+  <tr><th>Measured here</th><td class="num" id="coreMath">—</td></tr>
+  <tr><th>Frame budget at 60 fps</th><td class="num">16,700 µs</td></tr>
+</tbody></table>
+
+<h2>3 · Tile-render frame rate</h2>
+<p>A map pans continuously for 3 seconds over locally generated 256×256
+tiles (no network, no real-tile decode). This measures the renderer and
+compositor on this machine — not tile loading, and not Leaflet/MapLibre.</p>
+<canvas class="map" id="glCanvas" aria-label="WebGL benchmark map"></canvas>
+<table><tbody>
+  <tr><th>WebGL renderer</th><td class="num" id="glFps">—</td></tr>
+  <tr><th>WebGPU renderer (optional module)</th><td class="num" id="gpuFps">—</td></tr>
+</tbody></table>
+<canvas class="map" id="gpuCanvas" aria-label="WebGPU benchmark map" hidden></canvas>
+<p class="note" id="gpuNote"></p>
+
+<h2>Raw results (JSON)</h2>
+<pre id="resultsJson">{}</pre>
+<p class="note"><a href="./index.html">← back to the demo</a></p>
+
+<script type="importmap">
+{"imports":{
+  "geotiff":"https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm",
+  "pmtiles":"https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm"
+}}
+</script>
+<script type="module">
+import { loadCore, MapBlood } from './mapblood.js';
+import { probeWebGPU, createWebGPURenderer } from './webgpu.js';
+
+const $ = id => document.getElementById(id);
+const results = { measuredAt: null, userAgent: navigator.userAgent };
+const fmt = n => n == null ? 'not measurable here' : `${Math.round(n).toLocaleString('en-US')} B`;
+const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function gzipSize(buffer) {
+  if (!('CompressionStream' in window)) return null;
+  try {
+    const stream = new Blob([buffer]).stream().pipeThrough(new CompressionStream('gzip'));
+    return (await new Response(stream).arrayBuffer()).byteLength;
+  } catch { return null; }
+}
+
+async function measureSizes() {
+  const files = {};
+  for (const name of ['mapblood.js', 'core.wasm', 'webgpu.js']) {
+    const buffer = await (await fetch('./' + name)).arrayBuffer();
+    files[name] = { raw: buffer.byteLength, gzip: await gzipSize(buffer) };
+  }
+  const coreRaw = files['mapblood.js'].raw + files['core.wasm'].raw;
+  const coreGzip = files['mapblood.js'].gzip == null || files['core.wasm'].gzip == null
+    ? null : files['mapblood.js'].gzip + files['core.wasm'].gzip;
+  $('mbRaw').textContent = fmt(coreRaw);
+  $('mbGzip').textContent = fmt(coreGzip);
+  $('gpuRaw').textContent = fmt(files['webgpu.js'].raw);
+  $('gpuGzip').textContent = fmt(files['webgpu.js'].gzip);
+  results.sizes = { files, coreRaw, coreGzip,
+    publishedSnapshot: { date: '2026-12-31', leaflet194Gzip9: 45956,
+      maplibre6231MainCssGzip9: 280474, maplibre6231WithWorkerGzip9: 424668,
+      mapbloodSnapshotGzip9: 26993 } };
+}
+
+async function measureCoreMath(core) {
+  const run = iterations => {
+    const start = performance.now();
+    let sink = 0;
+    for (let i = 0; i < iterations; i++) {
+      sink += core.visibleTiles(48.28, 31.03, 12, 1600, 900).length;
+      sink += core.project(48.28, 31.03, 12)[0];
+    }
+    return { microsPerFrame: (performance.now() - start) * 1000 / iterations, sink };
+  };
+  run(20000); // warm-up, discarded
+  const runs = [];
+  for (let i = 0; i < 5; i++) { runs.push(run(100000).microsPerFrame); await sleep(0); }
+  const med = median(runs);
+  $('coreMath').textContent = `${med.toFixed(2)} µs/frame (runs: ${runs.map(r => r.toFixed(2)).join(', ')})`;
+  results.coreMath = { microsPerFrameMedian: med, runs, iterationsPerRun: 100000,
+    operation: 'visibleTiles(1600x900, z12) + project' };
+}
+
+// One generated tile, served from memory: renderer/compositor only.
+async function localTileProvider() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  const gradient = ctx.createLinearGradient(0, 0, 256, 256);
+  gradient.addColorStop(0, '#2c4a2e'); gradient.addColorStop(1, '#7a9a4d');
+  ctx.fillStyle = gradient; ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = 'rgba(255,255,255,.35)';
+  for (let i = 0; i <= 256; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+  }
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  return async () => blob;
+}
+
+async function measurePanFps(panBy, durationMs = 3000) {
+  const deltas = [];
+  let last = performance.now(), frames = 0;
+  const start = last;
+  await new Promise(resolve => {
+    const step = now => {
+      deltas.push(now - last); last = now; frames++;
+      panBy(3, 1.5);
+      if (now - start < durationMs) requestAnimationFrame(step);
+      else resolve();
+    };
+    requestAnimationFrame(step);
+  });
+  const elapsed = (performance.now() - start) / 1000;
+  const sorted = [...deltas].sort((a, b) => a - b);
+  return {
+    fps: frames / elapsed, frames, seconds: elapsed,
+    frameMsMedian: median(deltas),
+    frameMsP95: sorted[Math.floor(sorted.length * 0.95)],
+  };
+}
+
+const fpsText = r => `${r.fps.toFixed(1)} fps · frame median ${r.frameMsMedian.toFixed(2)} ms · p95 ${r.frameMsP95.toFixed(2)} ms (${r.frames} frames)`;
+
+async function measureRender(core) {
+  const provider = await localTileProvider();
+  const map = new MapBlood($('glCanvas'), core, { center: [48.28, 31.03], zoom: 11 });
+  map.setTileProvider(provider, 'locally generated benchmark tiles');
+  // Wait until tiles are actually ready so loading is not timed.
+  for (let i = 0; i < 40 && ![...map.tiles.values()].some(t => t.ready); i++) await sleep(100);
+  await sleep(300);
+  results.webglRender = await measurePanFps((dx, dy) => map.panBy(dx, dy));
+  results.webglRender.tilesReady = [...map.tiles.values()].filter(t => t.ready).length;
+  $('glFps').textContent = fpsText(results.webglRender);
+  map.destroy();
+
+  const probe = await probeWebGPU();
+  results.webgpuProbe = probe;
+  if (!probe.supported) {
+    $('gpuFps').textContent = 'unavailable in this browser';
+    $('gpuNote').textContent = `WebGPU probe: ${probe.reason}. The WebGL renderer above is the fallback.`;
+    return;
+  }
+  const canvas = $('gpuCanvas'); canvas.hidden = false;
+  try {
+    const renderer = await createWebGPURenderer(canvas, core,
+      { center: [48.28, 31.03], zoom: 11, tileProvider: provider });
+    for (let i = 0; i < 40 && renderer.stats.tilesReady === 0; i++) await sleep(100);
+    await sleep(300);
+    results.webgpuRender = await measurePanFps((dx, dy) => renderer.panBy(dx, dy));
+    results.webgpuRender.tilesDrawn = renderer.stats.tilesDrawn;
+    $('gpuFps').textContent = fpsText(results.webgpuRender);
+    $('gpuNote').textContent = 'WebGPU renderer measured with the same local tiles and pan script as WebGL.';
+    renderer.destroy();
+  } catch (error) {
+    $('gpuFps').textContent = 'unavailable in this browser';
+    $('gpuNote').textContent = `WebGPU renderer failed to start (${error.message}); WebGL remains the fallback.`;
+    results.webgpuRender = { error: error.message };
+  }
+}
+
+$('runAll').onclick = async () => {
+  $('runAll').disabled = true;
+  window.__benchmarkDone = false;
+  try {
+    $('status').textContent = 'Measuring payload sizes…';
+    await measureSizes();
+    const core = await loadCore('./core.wasm');
+    $('status').textContent = 'Timing the WASM core math…';
+    await measureCoreMath(core);
+    $('status').textContent = 'Panning the WebGL map (3 s), then WebGPU if available…';
+    await measureRender(core);
+    results.measuredAt = new Date().toISOString();
+    $('status').textContent = 'Done. All numbers above were measured in this browser just now.';
+  } catch (error) {
+    results.error = error.message;
+    $('status').textContent = 'Benchmark failed: ' + error.message;
+  } finally {
+    $('resultsJson').textContent = JSON.stringify(results, null, 2);
+    window.__benchmarkResults = results;
+    window.__benchmarkDone = true;
+    $('runAll').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
