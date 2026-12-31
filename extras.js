@@ -884,3 +884,21 @@ export function enhanceAccessibility(map, container, options = {}) {
   }
   return strings;
 }
+
+export function capillaryPageHTML(manifest, options = {}) {
+  if (!manifest || typeof manifest !== 'object') throw new TypeError('CapillaryCube manifest object is required');
+  const title = String(options.title ?? 'Capillary cube — MapBlood').replace(/[<>&"]/g, '');
+  const mapbloodUrl = options.mapbloodUrl ?? './mapblood.js';
+  const coreUrl = options.coreUrl ?? './core.wasm';
+  const json = JSON.stringify(manifest).replace(/</g, '\\u003c');
+  return `<!doctype html><meta charset="utf-8"><title>${title}</title>
+<script type="importmap">{"imports":{"geotiff":"https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm","pmtiles":"https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm"}}</script>
+<canvas id="map" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+import { loadCore, MapBlood } from ${JSON.stringify(mapbloodUrl)};
+const manifest = ${json};
+const core = await loadCore(${JSON.stringify(coreUrl)});
+const map = new MapBlood(document.getElementById('map'), core, { center: [48.28, 31.03], zoom: 9 });
+await map.addCapillaryCube(manifest);
+</script>`;
+}
