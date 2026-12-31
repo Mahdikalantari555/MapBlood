@@ -161,7 +161,8 @@ export class MapBlood {
       if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; }
       layer.url = nextUrl;
       const image = new Image(); layer.image = image;
-      if (/^https?:\\/\\//.test(nextUrl) && new URL(nextUrl).origin !== location.origin) image.crossOrigin = 'anonymous';
+      const parsedUrl = new URL(nextUrl, location.href);
+      if ((parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') && parsedUrl.origin !== location.origin) image.crossOrigin = 'anonymous';
       image.onload = () => {
         if (this.destroyed || !this.rasters.has(id) || layer.image !== image) return;
         const gl = this.gl, texture = gl.createTexture();
@@ -203,6 +204,22 @@ export class MapBlood {
       },
       remove: () => { if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; } if (layer.texture) this.gl.deleteTexture(layer.texture); this.rasters.delete(id); this.dirty = true; this.schedule(); }
     };
+  }
+
+  addRasterCompare(options) {
+    const { before, after, position = 0.5, ...shared } = options || {};
+    if (!before?.url || !after?.url) throw new TypeError('before and after must each provide a raster url');
+    if (!Number.isFinite(position) || position < 0 || position > 1) throw new TypeError('position must be between 0 and 1');
+    const left = this.addRasterLayer({ ...shared, ...before, id: before.id || `${shared.id || 'compare'}-before` });
+    const right = this.addRasterLayer({ ...shared, ...after, id: after.id || `${shared.id || 'compare'}-after` });
+    const apply = value => {
+      if (!Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('position must be between 0 and 1');
+      this.rasters.get(left.id).clip = [0, value];
+      this.rasters.get(right.id).clip = [value, 1];
+      this.dirty = true; this.schedule(); return value;
+    };
+    apply(position);
+    return { before: left, after: right, setPosition: apply, remove: () => { left.remove(); right.remove(); } };
   }
 
   addRasterSeries(options) {
@@ -459,8 +476,14 @@ export class MapBlood {
       for (const [name, color] of [['lowColor',layer.colors[0]],['midColor',layer.colors[1]],['highColor',layer.colors[2]]])
         gl.uniform3fv(gl.getUniformLocation(this.progRaster, name), color);
       gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+      if (layer.clip) {
+        gl.enable(gl.SCISSOR_TEST);
+        const left = Math.round(layer.clip[0] * this.canvas.width), right = Math.round(layer.clip[1] * this.canvas.width);
+        gl.scissor(left, 0, Math.max(0, right - left), this.canvas.height);
+      } else gl.disable(gl.SCISSOR_TEST);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
+    gl.disable(gl.SCISSOR_TEST);
 
     // GeoJSON lines and points.
     gl.disableVertexAttribArray(uvLoc);

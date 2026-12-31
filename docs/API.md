@@ -39,6 +39,7 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `addMarker(element, lngLat)` | Add a positioned HTML marker; returns `remove()`. |
 | `addRasterLayer(options)` | Add a georeferenced PNG/WebP raster with bounds, opacity and a three-stop colour ramp. Returns `setOpacity()`, `setUrl()`, `inspect()` and `remove()`. |
 | `addRasterSeries(options)` | Add date-indexed raster images; returns `dates`, `setDate()` and raster-layer methods. |
+| `addRasterCompare(options)` | Compare two georeferenced raster images with a vertical swipe position; returns `setPosition()` and `remove()`. |
 | `on(event, callback)` | Subscribe to `move`, `zoom`, or `tileerror`; returns unsubscribe. |
 | `destroy()` | Release map resources. |
 
@@ -72,6 +73,19 @@ const ndvi = map.addRasterLayer({
 const sample = ndvi.inspect(48.28, 31.03);
 // { id, lon, lat, normalized, value, pixel }
 ndvi.setOpacity(0.65);
+```
+
+A before/after comparison clips two raster overlays to opposite sides of a draggable split position. The application can connect a range input to `setPosition(0..1)`:
+
+```js
+const comparison = map.addRasterCompare({
+  id: 'seasonal-change',
+  bounds: [48.1, 30.8, 48.5, 31.2],
+  before: { url: '/data/before.png' },
+  after: { url: '/data/after.png' },
+  position: 0.5
+});
+comparison.setPosition(0.62);
 ```
 
 A time series is a set of date-to-image references sharing one extent and rendering configuration:

@@ -20,6 +20,7 @@ export interface RasterLayerHandle {
   remove(): void;
 }
 export interface RasterSeriesHandle extends RasterLayerHandle { dates: string[]; readonly date: string; setDate(date: string): string; }
+export interface RasterCompareHandle { before: RasterLayerHandle; after: RasterLayerHandle; setPosition(position: number): number; remove(): void; }
 export interface GeoJSONFeature {
   type: "Feature"; properties?: Record<string, unknown> | null;
   geometry: { type: string; coordinates: unknown };
@@ -38,6 +39,7 @@ export declare class MapBlood {
   addMarker(element: HTMLElement, lngLat: [number, number]): {remove():void};
   addRasterLayer(options: RasterLayerOptions): RasterLayerHandle;
   addRasterSeries(options: Omit<RasterLayerOptions, 'url'> & {frames: Array<{date:string;url:string}>}): RasterSeriesHandle;
+  addRasterCompare(options: Omit<RasterLayerOptions, 'url'> & {position?:number;before:{url:string;id?:string};after:{url:string;id?:string}}): RasterCompareHandle;
   on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
   destroy(): void;
 }
