@@ -1,7 +1,10 @@
-// MapBlood v0.2 — a light, fast web map for Earth observation.
+// MapBlood — a light, fast web map for Earth observation.
 // Blood core (WebAssembly) owns projection and tile math;
 // this host owns the canvas, tile cache and WebGL rendering.
-// No dependencies. Raster tiles + GeoJSON points/lines + popup.
+// The core renderer is dependency-free. The COG and PMTiles adapters
+// lazily import the optional `geotiff` / `pmtiles` packages; in a plain
+// browser page, resolve those bare specifiers with an import map (see
+// demo/index.html), or install them when using npm/a bundler.
 
 export async function loadCore(url) {
   const response = await fetch(url);
@@ -79,6 +82,176 @@ export function utmToLonLat(easting, northing, zone, northernHemisphere = true) 
     + (5-2*c1+28*t1-3*c1*c1+8*ep2+24*t1*t1)*Math.pow(d,5)/120) / cos;
   const centralMeridian = (zone - 1)*6 - 180 + 3;
   return [centralMeridian + lon*180/Math.PI, lat*180/Math.PI];
+}
+
+// Lazily load an optional adapter dependency, with an error that says
+// exactly how to provide it instead of a bare module-resolution failure.
+async function loadAdapter(name) {
+  try {
+    return name === 'geotiff' ? await import('geotiff') : await import('pmtiles');
+  } catch (cause) {
+    throw new Error(
+      `MapBlood adapter dependency "${name}" could not be loaded. ` +
+      `Install it (npm install ${name}) when using npm/a bundler, or add an ` +
+      `import map entry for "${name}" pointing at a CDN build in plain browser pages. ` +
+      `The core map renderer does not need it.`,
+      { cause });
+  }
+}
+
+const MERCATOR_HALF = 20037508.342789244; // EPSG:3857 half-extent, metres
+
+function tileBbox3857(z, x, y) {
+  const span = MERCATOR_HALF * 2 / 2 ** z;
+  const minX = -MERCATOR_HALF + x * span, maxY = MERCATOR_HALF - y * span;
+  return [minX, maxY - span, minX + span, maxY];
+}
+
+function appendParams(url, params) {
+  const sep = url.includes('?') ? (url.endsWith('?') || url.endsWith('&') ? '' : '&') : '?';
+  const query = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+  return url + sep + query;
+}
+
+function checkTileCoords(z, x, y) {
+  if (![z, x, y].every(Number.isInteger) || z < 0 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z)
+    throw new RangeError(`invalid tile coordinates ${z}/${x}/${y}`);
+}
+
+// Build one WMS GetMap tile URL (EPSG:3857). Supports WMS 1.3.0 (CRS=)
+// and 1.1.1 (SRS=); for EPSG:3857 the BBOX axis order is x,y in both.
+export function buildWmsTileUrl(options, z, x, y) {
+  const { url, layers, version = '1.3.0', format = 'image/png', transparent = true,
+    styles = '', tileSize = 256, params = {} } = options || {};
+  if (typeof url !== 'string' || !url) throw new TypeError('WMS url is required');
+  if (typeof layers !== 'string' || !layers) throw new TypeError('WMS layers is required');
+  if (!['1.3.0', '1.1.1'].includes(version)) throw new TypeError('WMS version must be "1.3.0" or "1.1.1"');
+  if (!Number.isInteger(tileSize) || tileSize < 1) throw new TypeError('tileSize must be a positive integer');
+  checkTileCoords(z, x, y);
+  const bbox = tileBbox3857(z, x, y).map(v => v.toFixed(6)).join(',');
+  return appendParams(url, {
+    SERVICE: 'WMS', REQUEST: 'GetMap', VERSION: version, LAYERS: layers, STYLES: styles,
+    FORMAT: format, TRANSPARENT: transparent ? 'TRUE' : 'FALSE',
+    WIDTH: tileSize, HEIGHT: tileSize,
+    [version === '1.3.0' ? 'CRS' : 'SRS']: 'EPSG:3857', BBOX: bbox, ...params
+  });
+}
+
+// Build one WMTS GetTile URL. Either a RESTful template containing
+// {z}/{x}/{y} (or {TileMatrix}/{TileCol}/{TileRow}) placeholders, or a
+// KVP endpoint plus layer + tileMatrixSet.
+export function buildWmtsTileUrl(options, z, x, y) {
+  const { url, layer, tileMatrixSet = 'WebMercatorQuad', style = 'default',
+    format = 'image/png', version = '1.0.0', params = {} } = options || {};
+  if (typeof url !== 'string' || !url) throw new TypeError('WMTS url is required');
+  checkTileCoords(z, x, y);
+  if (/\{(z|x|y|TileMatrix|TileCol|TileRow)\}/.test(url)) {
+    return url.replaceAll('{z}', z).replaceAll('{x}', x).replaceAll('{y}', y)
+      .replaceAll('{TileMatrix}', z).replaceAll('{TileCol}', x).replaceAll('{TileRow}', y);
+  }
+  if (typeof layer !== 'string' || !layer) throw new TypeError('WMTS layer is required for a KVP endpoint (or use a {z}/{x}/{y} template URL)');
+  if (typeof tileMatrixSet !== 'string' || !tileMatrixSet) throw new TypeError('WMTS tileMatrixSet is required');
+  return appendParams(url, {
+    SERVICE: 'WMTS', REQUEST: 'GetTile', VERSION: version, LAYER: layer, STYLE: style,
+    FORMAT: format, TILEMATRIXSET: tileMatrixSet, TILEMATRIX: z, TILEROW: y, TILECOL: x, ...params
+  });
+}
+
+// Validate a three-band RGB composite configuration. `bands` are the
+// 0-based source band indices for R, G, B; `ranges` optionally gives a
+// per-band [min, max] display stretch (null entries mean auto-stretch).
+export function validateRgbBands(bands = [0, 1, 2], ranges) {
+  if (!Array.isArray(bands) || bands.length !== 3 || bands.some(b => !Number.isInteger(b) || b < 0))
+    throw new TypeError('bands must be three non-negative integer band indices [red, green, blue]');
+  if (new Set(bands).size !== 3) throw new TypeError('bands must be three distinct band indices');
+  if (ranges !== undefined) {
+    if (!Array.isArray(ranges) || ranges.length !== 3)
+      throw new TypeError('ranges must give one [min, max] pair (or null) per band');
+    for (const range of ranges)
+      if (range !== null && (!Array.isArray(range) || range.length !== 2 ||
+          !range.every(Number.isFinite) || range[0] >= range[1]))
+        throw new TypeError('each RGB range must be null or [min, max] with min < max');
+  }
+  return { bands: [...bands], ranges: ranges?.map(r => r && [...r]) };
+}
+
+// Validate and normalise a CapillaryCube manifest: a named variable with
+// date-indexed COG frames, an optional SCL-style mask band and an
+// optional uncertainty COG (global, or per frame). Relative frame URLs
+// resolve against `baseUrl` (the manifest URL) when given.
+export function parseCapillaryCube(manifest, baseUrl) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+    throw new TypeError('CapillaryCube manifest must be a JSON object');
+  const variable = manifest.variable ?? manifest.name;
+  if (typeof variable !== 'string' || !variable)
+    throw new TypeError('CapillaryCube manifest requires a "variable" name');
+  if (!Array.isArray(manifest.frames) || !manifest.frames.length)
+    throw new TypeError('CapillaryCube manifest requires a non-empty "frames" array');
+  const resolve = href => {
+    if (typeof href !== 'string' || !href) throw new TypeError('CapillaryCube frame urls must be non-empty strings');
+    return baseUrl ? new URL(href, baseUrl).href : href;
+  };
+  const frames = manifest.frames.map(frame => {
+    if (!frame || typeof frame.date !== 'string' || !frame.date)
+      throw new TypeError('each CapillaryCube frame requires a "date" string');
+    return { date: frame.date, url: resolve(frame.url),
+      uncertaintyUrl: frame.uncertaintyUrl ? resolve(frame.uncertaintyUrl) : undefined };
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  if (new Set(frames.map(f => f.date)).size !== frames.length)
+    throw new Error('CapillaryCube frame dates must be unique');
+  const band = manifest.band ?? 0;
+  if (!Number.isInteger(band) || band < 0) throw new TypeError('CapillaryCube "band" must be a non-negative integer');
+  const valueRange = manifest.valueRange;
+  if (valueRange !== undefined && (!Array.isArray(valueRange) || valueRange.length !== 2 ||
+      !valueRange.every(Number.isFinite) || valueRange[0] >= valueRange[1]))
+    throw new TypeError('CapillaryCube "valueRange" must be [min, max]');
+  const mask = manifest.mask ?? manifest.scl ?? {};
+  const maskBand = mask.band ?? manifest.maskBand;
+  const maskValues = mask.values ?? manifest.maskValues;
+  if (maskBand !== undefined && (!Number.isInteger(maskBand) || maskBand < 0 || maskBand === band))
+    throw new TypeError('CapillaryCube mask band must be a valid band index different from "band"');
+  if (maskValues !== undefined && (!Array.isArray(maskValues) || !maskValues.length || !maskValues.every(Number.isFinite)))
+    throw new TypeError('CapillaryCube mask values must be a non-empty numeric array');
+  const uncertainty = manifest.uncertainty;
+  const uncertaintyUrl = typeof uncertainty === 'string' ? resolve(uncertainty)
+    : uncertainty?.url ? resolve(uncertainty.url)
+    : manifest.uncertaintyUrl ? resolve(manifest.uncertaintyUrl) : undefined;
+  const uncertaintyRange = uncertainty?.valueRange ?? manifest.uncertaintyRange;
+  if (uncertaintyRange !== undefined && (!Array.isArray(uncertaintyRange) || uncertaintyRange.length !== 2 ||
+      !uncertaintyRange.every(Number.isFinite) || uncertaintyRange[0] >= uncertaintyRange[1]))
+    throw new TypeError('CapillaryCube uncertainty valueRange must be [min, max]');
+  return {
+    variable, units: manifest.units ?? null, band, valueRange, frames,
+    maskBand, maskValues, uncertaintyUrl, uncertaintyRange,
+    uncertaintyBand: uncertainty?.band ?? 0,
+    attribution: manifest.attribution ?? null, bounds: manifest.bounds ?? null
+  };
+}
+
+// Lon/lat bounds of a GeoTIFF image for the CRSs MapBlood renders.
+function cogBounds(image) {
+  const [minX, minY, maxX, maxY] = image.getBoundingBox();
+  const keys = image.getGeoKeys() || {};
+  let bounds, crs;
+  if (keys.GeographicTypeGeoKey === 4326) { bounds = [minX, minY, maxX, maxY]; crs = 'EPSG:4326'; }
+  else if (keys.ProjectedCSTypeGeoKey === 3857) {
+    const lon = x => x / 6378137 * 180 / Math.PI;
+    const lat = y => (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI;
+    bounds = [lon(minX), lat(minY), lon(maxX), lat(maxY)]; crs = 'EPSG:3857';
+  } else if ((keys.ProjectedCSTypeGeoKey >= 32601 && keys.ProjectedCSTypeGeoKey <= 32660) ||
+             (keys.ProjectedCSTypeGeoKey >= 32701 && keys.ProjectedCSTypeGeoKey <= 32760)) {
+    const epsg = keys.ProjectedCSTypeGeoKey, zone = epsg % 100, north = epsg < 32700;
+    const corners = [utmToLonLat(minX,minY,zone,north),utmToLonLat(minX,maxY,zone,north),
+      utmToLonLat(maxX,minY,zone,north),utmToLonLat(maxX,maxY,zone,north)];
+    bounds = [Math.min(...corners.map(p=>p[0])),Math.min(...corners.map(p=>p[1])),
+      Math.max(...corners.map(p=>p[0])),Math.max(...corners.map(p=>p[1]))];
+    crs = `EPSG:${epsg}`;
+  } else throw new Error('COG CRS must be EPSG:4326, EPSG:3857 or WGS84 UTM (EPSG:32601–32660 / 32701–32760)');
+  bounds[1] = Math.max(-85.05112878, bounds[1]); bounds[3] = Math.min(85.05112878, bounds[3]);
+  if (!(bounds[0] < bounds[2] && bounds[1] < bounds[3])) throw new Error('COG extent is outside Web Mercator');
+  return { bounds, crs };
 }
 
 export class MapBlood {
@@ -170,28 +343,14 @@ export class MapBlood {
     if (typeof url !== 'string' || !url) throw new TypeError('COG url is required');
     if (!Number.isInteger(band) || band < 0) throw new TypeError('band must be a non-negative integer');
     if (!Number.isInteger(maxSize) || maxSize < 64 || maxSize > 8192) throw new TypeError('maxSize must be between 64 and 8192');
-    const { fromUrl } = await import('geotiff');
+    const { fromUrl } = await loadAdapter('geotiff');
     const tiff = await fromUrl(url, { allowFullFile: false });
     const image = await tiff.getImage();
     const count = image.getSamplesPerPixel();
     if (band >= count) throw new RangeError(`band ${band} is outside the ${count}-band image`);
     if (maskBand !== undefined && (!Number.isInteger(maskBand) || maskBand < 0 || maskBand >= count || maskBand === band)) throw new RangeError('maskBand must be a different valid band index');
     if (!Array.isArray(maskValues) || !maskValues.length || !maskValues.every(Number.isFinite)) throw new TypeError('maskValues must be a non-empty numeric array');
-    const [minX, minY, maxX, maxY] = image.getBoundingBox();
-    const keys = image.getGeoKeys() || {};
-    let bounds;
-    if (keys.GeographicTypeGeoKey === 4326) bounds = [minX, minY, maxX, maxY];
-    else if (keys.ProjectedCSTypeGeoKey === 3857) {
-      const lon = x => x / 6378137 * 180 / Math.PI;
-      const lat = y => (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI;
-      bounds = [lon(minX), lat(minY), lon(maxX), lat(maxY)];
-    } else if ((keys.ProjectedCSTypeGeoKey >= 32601 && keys.ProjectedCSTypeGeoKey <= 32660) || (keys.ProjectedCSTypeGeoKey >= 32701 && keys.ProjectedCSTypeGeoKey <= 32760)) {
-      const epsg = keys.ProjectedCSTypeGeoKey, zone = epsg % 100, north = epsg < 32700;
-      const corners = [utmToLonLat(minX,minY,zone,north),utmToLonLat(minX,maxY,zone,north),utmToLonLat(maxX,minY,zone,north),utmToLonLat(maxX,maxY,zone,north)];
-      bounds = [Math.min(...corners.map(p=>p[0])),Math.min(...corners.map(p=>p[1])),Math.max(...corners.map(p=>p[0])),Math.max(...corners.map(p=>p[1]))];
-    } else throw new Error('COG CRS must be EPSG:4326, EPSG:3857 or WGS84 UTM (EPSG:32601–32660 / 32701–32760)');
-    bounds[1] = Math.max(-85.05112878, bounds[1]); bounds[3] = Math.min(85.05112878, bounds[3]);
-    if (!(bounds[0] < bounds[2] && bounds[1] < bounds[3])) throw new Error('COG extent is outside Web Mercator');
+    const { bounds, crs } = cogBounds(image);
     const width = image.getWidth(), height = image.getHeight();
     const scale = Math.min(1, maxSize / Math.max(width, height));
     const outWidth = Math.max(1, Math.round(width * scale)), outHeight = Math.max(1, Math.round(height * scale));
@@ -280,7 +439,7 @@ export class MapBlood {
       const nextUrl=URL.createObjectURL(nextBlob);previewUrls.add(nextUrl);layer.setUrl(nextUrl);return maskEnabled;
     };
     layer.remove = () => { remove(); for (const previewUrl of previewUrls) URL.revokeObjectURL(previewUrl); previewUrls.clear(); };
-    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, maskBand: maskBand ?? null, maskValues: maskBand === undefined ? null : [...maskValues], valueRange: [lo, hi], bounds, crs: keys.GeographicTypeGeoKey === 4326 ? 'EPSG:4326' : keys.ProjectedCSTypeGeoKey === 3857 ? 'EPSG:3857' : `EPSG:${keys.ProjectedCSTypeGeoKey}` };
+    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, maskBand: maskBand ?? null, maskValues: maskBand === undefined ? null : [...maskValues], valueRange: [lo, hi], bounds, crs };
     return layer;
   }
 
@@ -293,6 +452,148 @@ export class MapBlood {
     });
     layer.kind = 'uncertainty';
     return layer;
+  }
+
+  // Three-band RGB composite from one COG (e.g. true colour or
+  // false-colour NIR/red/green), with a per-band display stretch.
+  async addCOGRGB(options = {}) {
+    const { url, maxSize = 2048, opacity = 1, id, onError, gamma = 1,
+      maskBand, maskValues = [2,4,5,6,7] } = options;
+    if (typeof url !== 'string' || !url) throw new TypeError('COG url is required');
+    if (!Number.isInteger(maxSize) || maxSize < 64 || maxSize > 8192) throw new TypeError('maxSize must be between 64 and 8192');
+    if (!Number.isFinite(gamma) || gamma <= 0) throw new TypeError('gamma must be a positive number');
+    const { bands, ranges } = validateRgbBands(options.bands, options.ranges ?? options.valueRanges);
+    const { fromUrl } = await loadAdapter('geotiff');
+    const image = await (await fromUrl(url, { allowFullFile: false })).getImage();
+    const count = image.getSamplesPerPixel();
+    for (const band of bands)
+      if (band >= count) throw new RangeError(`band ${band} is outside the ${count}-band image`);
+    if (maskBand !== undefined && (!Number.isInteger(maskBand) || maskBand < 0 || maskBand >= count || bands.includes(maskBand)))
+      throw new RangeError('maskBand must be a valid band index outside the composite bands');
+    if (!Array.isArray(maskValues) || !maskValues.length || !maskValues.every(Number.isFinite))
+      throw new TypeError('maskValues must be a non-empty numeric array');
+    const { bounds, crs } = cogBounds(image);
+    const width = image.getWidth(), height = image.getHeight();
+    const scale = Math.min(1, maxSize / Math.max(width, height));
+    const outWidth = Math.max(1, Math.round(width * scale)), outHeight = Math.max(1, Math.round(height * scale));
+    const read = samples => image.readRasters({ samples, width: outWidth, height: outHeight, interleave: true });
+    const values = await read(bands);
+    const mask = maskBand === undefined ? null : await read([maskBand]);
+    const noData = image.getGDALNoData?.();
+    const stretches = bands.map((band, channel) => {
+      if (ranges?.[channel]) return ranges[channel];
+      let lo = Infinity, hi = -Infinity;
+      for (let i = channel; i < values.length; i += 3) {
+        const v = values[i];
+        if (Number.isFinite(v) && (noData == null || v !== noData)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      }
+      if (!Number.isFinite(lo) || lo === hi) throw new Error(`COG band ${band} has no finite value range`);
+      return [lo, hi];
+    });
+    let maskEnabled = maskBand !== undefined;
+    const pixels = new Uint8ClampedArray(outWidth * outHeight * 4);
+    const paint = () => {
+      for (let i = 0, n = outWidth * outHeight; i < n; i++) {
+        const p = i * 4;
+        let valid = !maskEnabled || maskValues.includes(mask[i]);
+        for (let c = 0; c < 3; c++) {
+          const v = values[i * 3 + c], [lo, hi] = stretches[c];
+          if (!Number.isFinite(v) || (noData != null && v === noData)) valid = false;
+          const q = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+          pixels[p + c] = Math.round((gamma === 1 ? q : q ** (1 / gamma)) * 255);
+        }
+        pixels[p + 3] = valid ? 255 : 0;
+      }
+    };
+    paint();
+    const encode = async () => {
+      const canvas = document.createElement('canvas'); canvas.width = outWidth; canvas.height = outHeight;
+      canvas.getContext('2d').putImageData(new ImageData(pixels, outWidth, outHeight), 0, 0);
+      const blob = await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('RGB composite encoding failed')), 'image/png'));
+      return URL.createObjectURL(blob);
+    };
+    const objectUrl = await encode();
+    const previewUrls = new Set([objectUrl]);
+    let layer;
+    try { layer = this.addRasterLayer({ id, url: objectUrl, bounds, opacity, rgb: true, onError }); }
+    catch (error) { URL.revokeObjectURL(objectUrl); throw error; }
+    const remove = layer.remove;
+    layer.kind = 'rgb-composite';
+    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight,
+      bands: [...bands], ranges: stretches, gamma, maskBand: maskBand ?? null,
+      maskValues: maskBand === undefined ? null : [...maskValues], bounds, crs };
+    layer.inspect = (lon, lat) => {
+      if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
+      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
+      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
+      const i = y * outWidth + x;
+      const bandValues = [values[i * 3], values[i * 3 + 1], values[i * 3 + 2]];
+      if (bandValues.some(v => !Number.isFinite(v) || (noData != null && v === noData)) ||
+          (maskEnabled && !maskValues.includes(mask[i]))) return null;
+      return { id: layer.id, lon, lat, bands: [...bands], values: bandValues,
+        maskValue: mask ? mask[i] : null, date: options.date || null };
+    };
+    layer.setMaskEnabled = async enabled => {
+      if (!mask) throw new Error('this RGB composite has no mask band');
+      maskEnabled = Boolean(enabled); paint();
+      const nextUrl = await encode(); previewUrls.add(nextUrl); layer.setUrl(nextUrl);
+      return maskEnabled;
+    };
+    layer.remove = () => { remove(); for (const previewUrl of previewUrls) URL.revokeObjectURL(previewUrl); previewUrls.clear(); };
+    return layer;
+  }
+
+  // CapillaryCube manifest adapter: one variable, date-indexed COG
+  // frames, optional SCL mask and optional uncertainty COG shown beside
+  // the value layer. `manifest` is the parsed object or a URL to fetch.
+  async addCapillaryCube(manifest, options = {}) {
+    let baseUrl = options.baseUrl;
+    if (typeof manifest === 'string') {
+      baseUrl = baseUrl || new URL(manifest, location.href).href;
+      const response = await fetch(manifest);
+      if (!response.ok) throw new Error(`CapillaryCube manifest request failed: ${response.status} ${response.statusText}`);
+      manifest = await response.json();
+    }
+    const cube = parseCapillaryCube(manifest, baseUrl);
+    const baseId = options.id || `capillary-${cube.variable}`;
+    const series = await this.addCOGSeries({
+      id: baseId, frames: cube.frames, band: cube.band, valueRange: cube.valueRange,
+      maskBand: cube.maskBand, maskValues: cube.maskValues,
+      maxSize: options.maxSize, opacity: options.opacity, colors: options.colors,
+      onError: options.onError
+    });
+    let uncertainty = null, revision = 0;
+    const uncertaintyFor = date => cube.frames.find(f => f.date === date)?.uncertaintyUrl || cube.uncertaintyUrl;
+    const showUncertainty = async date => {
+      const url = options.uncertainty === false ? null : uncertaintyFor(date);
+      if (uncertainty) { uncertainty.remove(); uncertainty = null; }
+      if (!url) return;
+      uncertainty = await this.addUncertaintyLayer({
+        id: `${baseId}-uncertainty`, url, band: cube.uncertaintyBand,
+        valueRange: cube.uncertaintyRange, maxSize: options.maxSize,
+        opacity: options.uncertaintyOpacity, onError: options.onError
+      });
+    };
+    try { await showUncertainty(series.date); }
+    catch (error) { series.remove(); throw error; }
+    return {
+      id: baseId, variable: cube.variable, units: cube.units, manifest: cube,
+      dates: series.dates, get date() { return series.date; },
+      setDate: async nextDate => {
+        const request = ++revision;
+        const date = await series.setDate(nextDate);
+        if (request === revision) await showUncertainty(date);
+        return date;
+      },
+      setOpacity: value => series.setOpacity(value),
+      setMaskEnabled: enabled => series.setMaskEnabled(enabled),
+      inspect: (lon, lat) => {
+        const sample = series.inspect(lon, lat);
+        return sample && { ...sample, variable: cube.variable, units: cube.units,
+          uncertainty: uncertainty ? uncertainty.inspect(lon, lat)?.value ?? null : null };
+      },
+      remove: () => { revision++; series.remove(); uncertainty?.remove(); uncertainty = null; }
+    };
   }
 
   async addCOGSeries(options = {}) {
@@ -395,9 +696,7 @@ export class MapBlood {
   zoomOut() { return this.setZoom(this.zoom - 1); }
   resetView() { return this.setView(this.initialCenter, this.initialZoom); }
 
-  setTileUrl(url, attribution) {
-    if (typeof url !== 'string' || !url.includes('{z}') || !url.includes('{x}') || !url.includes('{y}')) throw new TypeError('tile URL must contain {z}, {x}, and {y}');
-    this.tileUrl = url; this.tileProvider = null; if (attribution) this.attribution = attribution;
+  _clearTiles() {
     for (const t of this.tiles.values()) {
       t.cancelled = true;
       if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
@@ -407,9 +706,37 @@ export class MapBlood {
     this.tiles.clear(); this.dirty = true; this.schedule();
   }
 
+  setTileUrl(url, attribution) {
+    if (typeof url !== 'string' || !url.includes('{z}') || !url.includes('{x}') || !url.includes('{y}')) throw new TypeError('tile URL must contain {z}, {x}, and {y}');
+    this.tileUrl = url; this.tileProvider = null; this.tileUrlBuilder = null;
+    if (attribution) this.attribution = attribution;
+    this._clearTiles();
+  }
+
+  // Use a WMS 1.3.0 / 1.1.1 GetMap service (EPSG:3857) as the basemap.
+  setWMS(options = {}) {
+    buildWmsTileUrl(options, 0, 0, 0); // validate before touching the map
+    this.tileUrl = options.url; this.tileProvider = null;
+    this.tileUrlBuilder = (z, x, y) => buildWmsTileUrl(options, z, x, y);
+    if (options.attribution) this.attribution = options.attribution;
+    this._clearTiles();
+    return this;
+  }
+
+  // Use a WMTS service as the basemap: RESTful {z}/{x}/{y} template or
+  // KVP GetTile endpoint with layer + tileMatrixSet.
+  setWMTS(options = {}) {
+    buildWmtsTileUrl(options, 0, 0, 0); // validate before touching the map
+    this.tileUrl = options.url; this.tileProvider = null;
+    this.tileUrlBuilder = (z, x, y) => buildWmtsTileUrl(options, z, x, y);
+    if (options.attribution) this.attribution = options.attribution;
+    this._clearTiles();
+    return this;
+  }
+
   async setPMTiles(url, options = {}) {
     if (typeof url !== 'string' || !url) throw new TypeError('PMTiles URL is required');
-    const { PMTiles } = await import('pmtiles');
+    const { PMTiles } = await loadAdapter('pmtiles');
     const archive = new PMTiles(url);
     const metadata = await archive.getMetadata();
     const rawType = metadata.tileType ?? metadata.format ?? '';
@@ -422,21 +749,14 @@ export class MapBlood {
       const mime = tileType === 'jpg' || tileType === 'jpeg' ? 'image/jpeg' : tileType === 'webp' ? 'image/webp' : 'image/png';
       return new Blob([result.data], { type: mime });
     };
-    this.tileUrl = url;
+    this.tileUrl = url; this.tileUrlBuilder = null;
     if (options.attribution) this.attribution = options.attribution;
-    for (const [key, tile] of this.tiles) {
-      tile.cancelled = true;
-      if (tile.image) { tile.image.onload = null; tile.image.onerror = null; tile.image.src = ''; }
-      if (tile.objectUrl) URL.revokeObjectURL(tile.objectUrl);
-      if (tile.tex) this.gl.deleteTexture(tile.tex);
-      this.tiles.delete(key);
-    }
-    this.dirty = true; this.schedule();
+    this._clearTiles();
     return { metadata, archive };
   }
 
   addRasterLayer(options) {
-    const { url, bounds, opacity = 1, valueRange = [0, 1], colors = [[0.12,0.24,0.55],[0.95,0.86,0.35],[0.12,0.55,0.28]], onError } = options || {};
+    const { url, bounds, opacity = 1, valueRange = [0, 1], colors = [[0.12,0.24,0.55],[0.95,0.86,0.35],[0.12,0.55,0.28]], onError, rgb = false } = options || {};
     if (typeof url !== 'string' || !url) throw new TypeError('raster url is required');
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) ||
         bounds[0] >= bounds[2] || bounds[1] >= bounds[3] || bounds[0] < -180 || bounds[2] > 180 ||
@@ -448,7 +768,7 @@ export class MapBlood {
       throw new TypeError('colors must contain three RGB arrays in the 0–1 range');
     const id = options.id || `raster-${++this.rasterSequence}`;
     if (this.rasters.has(id)) throw new Error(`raster layer already exists: ${id}`);
-    const layer = { id, url, bounds: [...bounds], opacity, valueRange: [...valueRange], colors: colors.map(c => [...c]), image: null, texture: null, imageData: null, width: 0, height: 0, onError };
+    const layer = { id, url, bounds: [...bounds], opacity, rgb: rgb === true, valueRange: [...valueRange], colors: colors.map(c => [...c]), image: null, texture: null, imageData: null, width: 0, height: 0, onError };
     const load = nextUrl => {
       if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; }
       layer.url = nextUrl;
@@ -672,7 +992,7 @@ export class MapBlood {
       while (this.tiles.size > this.maxTiles && candidates.length) { const [oldKey, old] = candidates.shift(); this.gl.deleteTexture(old.tex); this.tiles.delete(oldKey); }
     }
     const img = new Image(); t.image = img;
-    const src = this.tileProvider ? null : this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    const src = this.tileProvider ? null : this.tileUrlBuilder ? this.tileUrlBuilder(z, x, y) : this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
     // WebGL textures need CORS for cross-origin tiles; same-origin tiles do not.
     if (src && /^https?:\/\//.test(src) && new URL(src).origin !== location.origin) img.crossOrigin = 'anonymous';
     img.onload = () => {

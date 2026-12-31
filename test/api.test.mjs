@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MapBlood, loadCore, utmToLonLat } from '../demo/mapblood.js';
+import { MapBlood, loadCore, utmToLonLat, buildWmsTileUrl, buildWmtsTileUrl,
+  parseCapillaryCube, validateRgbBands } from '../demo/mapblood.js';
 
 test('public module exports the map and core loader', () => {
   assert.equal(typeof MapBlood, 'function');
@@ -91,4 +92,125 @@ test('WGS84 UTM inverse projection handles the central meridian', () => {
   const [lon, lat] = utmToLonLat(500000, 0, 39, true);
   assert.ok(Math.abs(lon - 51) < 1e-8);
   assert.ok(Math.abs(lat) < 1e-8);
+});
+
+
+test('new EO adapter methods are present', () => {
+  for (const method of ['setWMS', 'setWMTS', 'addCOGRGB', 'addCapillaryCube'])
+    assert.equal(typeof MapBlood.prototype[method], 'function', method);
+});
+
+test('WMS 1.3.0 tile URL uses CRS and the EPSG:3857 tile bbox', () => {
+  const url = new URL(buildWmsTileUrl(
+    { url: 'https://example.org/wms', layers: 'ndvi,water' }, 1, 1, 0));
+  assert.equal(url.searchParams.get('SERVICE'), 'WMS');
+  assert.equal(url.searchParams.get('REQUEST'), 'GetMap');
+  assert.equal(url.searchParams.get('VERSION'), '1.3.0');
+  assert.equal(url.searchParams.get('LAYERS'), 'ndvi,water');
+  assert.equal(url.searchParams.get('CRS'), 'EPSG:3857');
+  assert.equal(url.searchParams.get('SRS'), null);
+  assert.equal(url.searchParams.get('BBOX'), '0.000000,0.000000,20037508.342789,20037508.342789');
+  assert.equal(url.searchParams.get('WIDTH'), '256');
+  assert.equal(url.searchParams.get('TRANSPARENT'), 'TRUE');
+});
+
+test('WMS 1.1.1 tile URL uses SRS and preserves an existing query string', () => {
+  const url = new URL(buildWmsTileUrl(
+    { url: 'https://example.org/wms?token=free', layers: 'osm', version: '1.1.1', transparent: false }, 0, 0, 0));
+  assert.equal(url.searchParams.get('token'), 'free');
+  assert.equal(url.searchParams.get('SRS'), 'EPSG:3857');
+  assert.equal(url.searchParams.get('CRS'), null);
+  assert.equal(url.searchParams.get('TRANSPARENT'), 'FALSE');
+  assert.equal(url.searchParams.get('BBOX'),
+    '-20037508.342789,-20037508.342789,20037508.342789,20037508.342789');
+  assert.throws(() => buildWmsTileUrl({ url: 'https://e.org/wms', layers: 'x', version: '2.0' }, 0, 0, 0), /1\.3\.0/);
+  assert.throws(() => buildWmsTileUrl({ url: 'https://e.org/wms' }, 0, 0, 0), /layers/);
+  assert.throws(() => buildWmsTileUrl({ url: 'https://e.org/wms', layers: 'x' }, 1, 2, 0), /invalid tile/);
+});
+
+test('WMTS KVP and RESTful template tile URLs', () => {
+  const kvp = new URL(buildWmtsTileUrl(
+    { url: 'https://example.org/wmts', layer: 'imagery', tileMatrixSet: 'GoogleMapsCompatible' }, 11, 1300, 800));
+  assert.equal(kvp.searchParams.get('SERVICE'), 'WMTS');
+  assert.equal(kvp.searchParams.get('REQUEST'), 'GetTile');
+  assert.equal(kvp.searchParams.get('LAYER'), 'imagery');
+  assert.equal(kvp.searchParams.get('TILEMATRIXSET'), 'GoogleMapsCompatible');
+  assert.equal(kvp.searchParams.get('TILEMATRIX'), '11');
+  assert.equal(kvp.searchParams.get('TILECOL'), '1300');
+  assert.equal(kvp.searchParams.get('TILEROW'), '800');
+  assert.equal(
+    buildWmtsTileUrl({ url: 'https://example.org/wmts/{z}/{y}/{x}.jpg' }, 11, 1300, 800),
+    'https://example.org/wmts/11/800/1300.jpg');
+  assert.equal(
+    buildWmtsTileUrl({ url: 'https://example.org/{TileMatrix}/{TileRow}/{TileCol}.png' }, 3, 4, 5),
+    'https://example.org/3/5/4.png');
+  assert.throws(() => buildWmtsTileUrl({ url: 'https://e.org/wmts' }, 0, 0, 0), /layer/);
+});
+
+test('setWMS and setWMTS install a tile URL builder and clear cached tiles', () => {
+  const map = Object.create(MapBlood.prototype);
+  Object.assign(map, {
+    tiles: new Map([['1/0/0', { tex: 'old', image: null }]]),
+    gl: { deleteTexture() {} }, schedule() {}
+  });
+  map.setWMS({ url: 'https://example.org/wms', layers: 'ndvi', attribution: 'WMS provider' });
+  assert.equal(map.tiles.size, 0);
+  assert.equal(map.attribution, 'WMS provider');
+  assert.match(map.tileUrlBuilder(2, 1, 1), /LAYERS=ndvi/);
+  map.setWMTS({ url: 'https://example.org/wmts/{z}/{x}/{y}.png' });
+  assert.equal(map.tileUrlBuilder(2, 1, 3), 'https://example.org/wmts/2/1/3.png');
+  map.setTileUrl('https://example.org/{z}/{x}/{y}.png');
+  assert.equal(map.tileUrlBuilder, null);
+  assert.throws(() => map.setWMS({ url: 'https://e.org/wms' }), /layers/);
+});
+
+test('CapillaryCube manifest parsing normalises frames, mask and uncertainty', () => {
+  const cube = parseCapillaryCube({
+    variable: 'cwc', units: 'kg/m2', band: 0, valueRange: [0, 1.5],
+    mask: { band: 1, values: [4, 5] },
+    uncertainty: { url: 'unc.tif', valueRange: [0, 0.4] },
+    frames: [
+      { date: '2026-06-01', url: 'june.tif' },
+      { date: '2026-05-01', url: 'may.tif', uncertaintyUrl: 'may-unc.tif' }
+    ]
+  }, 'https://example.org/cube/manifest.json');
+  assert.equal(cube.variable, 'cwc');
+  assert.deepEqual(cube.frames.map(f => f.date), ['2026-05-01', '2026-06-01']);
+  assert.equal(cube.frames[0].url, 'https://example.org/cube/may.tif');
+  assert.equal(cube.frames[0].uncertaintyUrl, 'https://example.org/cube/may-unc.tif');
+  assert.equal(cube.maskBand, 1);
+  assert.deepEqual(cube.maskValues, [4, 5]);
+  assert.equal(cube.uncertaintyUrl, 'https://example.org/cube/unc.tif');
+  assert.deepEqual(cube.uncertaintyRange, [0, 0.4]);
+});
+
+test('CapillaryCube manifest parsing rejects invalid manifests', () => {
+  assert.throws(() => parseCapillaryCube(null), /JSON object/);
+  assert.throws(() => parseCapillaryCube({ frames: [{ date: '2026-01-01', url: 'a.tif' }] }), /variable/);
+  assert.throws(() => parseCapillaryCube({ variable: 'cwc', frames: [] }), /frames/);
+  assert.throws(() => parseCapillaryCube({ variable: 'cwc', frames: [
+    { date: '2026-01-01', url: 'a.tif' }, { date: '2026-01-01', url: 'b.tif' }] }), /unique/);
+  assert.throws(() => parseCapillaryCube({ variable: 'cwc', valueRange: [2, 1],
+    frames: [{ date: '2026-01-01', url: 'a.tif' }] }), /valueRange/);
+  assert.throws(() => parseCapillaryCube({ variable: 'cwc', band: 1, mask: { band: 1 },
+    frames: [{ date: '2026-01-01', url: 'a.tif' }] }), /mask band/);
+});
+
+test('RGB composite band and range validation', () => {
+  assert.deepEqual(validateRgbBands([3, 2, 1], [[0, 3000], null, [0, 3000]]),
+    { bands: [3, 2, 1], ranges: [[0, 3000], null, [0, 3000]] });
+  assert.deepEqual(validateRgbBands().bands, [0, 1, 2]);
+  assert.throws(() => validateRgbBands([0, 1]), /three/);
+  assert.throws(() => validateRgbBands([0, 0, 1]), /distinct/);
+  assert.throws(() => validateRgbBands([0, 1, -1]), /non-negative/);
+  assert.throws(() => validateRgbBands([0, 1, 2], [[0, 1], [0, 1]]), /one \[min, max\]/);
+  assert.throws(() => validateRgbBands([0, 1, 2], [[1, 0], null, null]), /min < max/);
+});
+
+test('addCOGRGB and addCapillaryCube validate before loading adapters', async () => {
+  const map = Object.create(MapBlood.prototype);
+  await assert.rejects(() => map.addCOGRGB({ url: 'https://e.org/a.tif', bands: [0, 0, 1] }), /distinct/);
+  await assert.rejects(() => map.addCOGRGB({ url: 'https://e.org/a.tif', ranges: [[5, 5], null, null] }), /min < max/);
+  await assert.rejects(() => map.addCOGRGB({ bands: [0, 1, 2] }), /url is required/);
+  await assert.rejects(() => map.addCapillaryCube({ variable: 'cwc', frames: [] }), /frames/);
 });
