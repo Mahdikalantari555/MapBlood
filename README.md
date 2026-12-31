@@ -2,7 +2,7 @@
 
 A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.3 EO adapters.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **27,286 bytes** against a 30 KB CI budget.
+**Status: v0.3 EO adapters.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include an optional lazy-loaded 3D globe and planar DEM terrain view with four distance-selected mesh LODs and a versioned CapillaryTerrain manifest consumer, raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **27,479 bytes** against a 30 KB CI budget.
 
 ## Why MapBlood
 
@@ -56,6 +56,7 @@ map.addLayer({
 - `addCOGLayer(options)` / `addCOGSeries(options)` / `addCOGCompare(options)`: read COG bands, switch dates and compare scenes.
 - `addCOGRGB(options)`: three-band RGB composite from one COG, per-band display ranges and gamma.
 - `addCapillaryCube(manifest)`: CapillaryCube manifest (variable, date-indexed COG frames, optional SCL mask + uncertainty COG).
+- `createGlobe(canvas, options)`: lazy-load an optional 3D globe renderer; its handle supports `setElevationGrid()`, `loadCOGDEM()` for geographic EPSG:4326 COG DEMs, and `dispose()`; COG DEMs support NoData masking and optional hillshade.
 - `setPMTiles(url)`: use a raster PMTiles archive as the basemap.
 - `searchSTAC(endpoint, query)` / `addSTACItem(item)`: discover STAC scenes and load a GeoTIFF asset.
 - `exportImage()` / `restoreUrlState()`: export the canvas and restore a shareable view.

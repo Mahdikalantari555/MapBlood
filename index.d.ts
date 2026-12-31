@@ -3,6 +3,15 @@ export interface MapBloodCore {
   unproject(x: number, y: number, zoom: number): [number, number];
   visibleTiles(lon: number, lat: number, zoom: number, width: number, height: number): Array<[number, number, number, number]>;
 }
+export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; valid?:ArrayLike<boolean>; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; bounds?:[number,number,number,number]; min?:number; max?:number; }
+export interface GlobeTextureMetadata { width:number; height:number; url:string; }
+export interface COGDEMOptions { url:string; band?:number; maxSize?:number; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; nodata?:number|null; scale?:number; offset?:number; verticalUnits?:string; verticalDatum?:string; }
+export interface CapillaryTerrainManifest { type:'CapillaryTerrain'; schemaVersion:'1.0.0'; asset:{href:string;mediaType:string;role:'elevation'}; grid:{crs:'EPSG:4326';bounds:[number,number,number,number]}; elevation:{units:string;verticalDatum:string;nodata?:number|null;scale?:number;offset?:number}; provenance:{producer:string;operation:string;[key:string]:unknown}; }
+export interface TerrainLODLevel { step:number; triangles:number; }
+export interface TerrainMetadata { mode:'globe'|'planar'; width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; hillshade:boolean; lodLevels:TerrainLODLevel[]; }
+export interface COGDEMMetadata extends TerrainMetadata { sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; scale:number; offset:number; verticalUnits:string|null; verticalDatum:string|null; }
+export interface GlobeOptions { mode?:'globe'|'planar'; yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
+export interface GlobeView { setElevationGrid(grid:ElevationGrid):TerrainMetadata; setMode(mode:'globe'|'planar'):'globe'|'planar'; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; loadCapillaryTerrain(manifest:CapillaryTerrainManifest,options?:Omit<COGDEMOptions,'url'|'nodata'|'scale'|'offset'|'verticalUnits'|'verticalDatum'> & {baseUrl?:string}):Promise<COGDEMMetadata & {manifestType:'CapillaryTerrain';schemaVersion:'1.0.0';assetRole:'elevation';provenance:Record<string,unknown>}>; loadTexture(url:string):Promise<GlobeTextureMetadata>; clearTexture():void; render():void; dispose():void; }
 export interface MapBloodOptions {
   center?: [number, number]; zoom?: number; minZoom?: number; maxZoom?: number;
   tileUrl?: string; attribution?: string; maxTiles?: number; tileFadeDuration?: number;
@@ -112,6 +121,8 @@ export declare class MapBlood {
   addRasterLayer(options: RasterLayerOptions): RasterLayerHandle;
   addRasterSeries(options: Omit<RasterLayerOptions, 'url'> & {frames: Array<{date:string;url:string}>}): RasterSeriesHandle;
   addRasterCompare(options: Omit<RasterLayerOptions, 'url'> & {position?:number;before:{url:string;id?:string};after:{url:string;id?:string}}): RasterCompareHandle;
+  createGlobe(canvas:HTMLCanvasElement, options?:GlobeOptions):Promise<GlobeView>;
+  create3DView(canvas:HTMLCanvasElement, options?:GlobeOptions):Promise<GlobeView>;
   on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
   destroy(): void;
 }

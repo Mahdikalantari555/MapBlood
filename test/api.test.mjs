@@ -214,3 +214,94 @@ test('addCOGRGB and addCapillaryCube validate before loading adapters', async ()
   await assert.rejects(() => map.addCOGRGB({ bands: [0, 1, 2] }), /url is required/);
   await assert.rejects(() => map.addCapillaryCube({ variable: 'cwc', frames: [] }), /frames/);
 });
+
+
+test('3D globe is exposed as an optional lazy-loaded API', () => {
+  assert.equal(typeof MapBlood.prototype.createGlobe, 'function');
+  assert.equal(typeof MapBlood.prototype.create3DView, 'function');
+});
+
+import { GlobeView } from '../demo/globe.js';
+
+test('3D elevation grid validates dimensions and values without a browser', () => {
+  const globe = Object.create(GlobeView.prototype);
+  globe.gl = { deleteBuffer() {} }; globe.elevationScale = 0.00002; globe.mode = 'globe';
+  globe.upload = mesh => ({ p: mesh.p, c: mesh.c, i: mesh.i, lods: (mesh.lods ?? [mesh.i]).map(data => ({ buffer: data, count: data.length })), count: (mesh.lods?.[0] ?? mesh.i).length }); globe.render = () => {};
+  const metadata = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40] });
+  assert.equal(metadata.mode, 'globe'); assert.equal(metadata.renderedCells, 1); assert.equal(metadata.validVertices, 4); assert.equal(metadata.hillshade, false);
+  assert.deepEqual(metadata.lodLevels.map(level => level.step), [1, 2, 4, 8]);
+  assert.equal(globe.terrain.count, 6);
+  assert.equal(metadata.hillshade, false);
+  const shaded = globe.setElevationGrid({ width: 2, height: 2, bounds: [48, 30, 49, 31], values: [10, 20, 30, 40], hillshade: true });
+  assert.equal(shaded.hillshade, true);
+  const masked = globe.setElevationGrid({ width: 2, height: 2, values: [10, 20, 30, 40], valid: [true, true, false, true] });
+  assert.equal(masked.renderedCells, 0); assert.equal(globe.terrain.count, 0);
+  assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, 3, 4], valid: [true] }), /validity mask/);
+  assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, 3, 4], hillshade: true, lightAltitude: 100 }), /Hillshade azimuth/);
+  assert.throws(() => globe.setElevationGrid({ width: 1, height: 2, values: [1, 2] }), /width\/height/);
+  assert.throws(() => globe.setElevationGrid({ width: 2, height: 2, values: [1, 2, NaN, 4] }), /finite/);
+  assert.throws(() => globe.setElevationGrid({ width: 257, height: 256, values: new Float32Array(257 * 256) }), /65,536/);
+});
+
+
+test('planar terrain maps geographic bounds to a flat local surface', () => {
+  const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
+  const metadata = view.setElevationGrid({ width: 3, height: 3, bounds: [10, 20, 12, 22], values: [0,1,2,3,4,5,6,7,8] });
+  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-3,-1)), [1,-1]); assert.ok(Math.abs(view.terrain.p[view.terrain.p.length-1]-.1)<1e-6);
+  assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [8,2,2,2]);
+  assert.equal(view.setMode('globe'), 'globe'); assert.equal(view.mode, 'globe');
+});
+
+test('terrain LOD builds progressively coarser meshes for a 9 by 9 grid', () => {
+  const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
+  const metadata = view.setElevationGrid({ width: 9, height: 9, values: Array.from({length:81},(_,i)=>i) });
+  assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [128,32,8,2]);
+});
+
+test('COG DEM adapter validates options before network or decoder work', async () => {
+  const globe = Object.create(GlobeView.prototype);
+  await assert.rejects(() => globe.loadCOGDEM({}), /url is required/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', band: -1 }), /non-negative/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
+  await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', scale: 0 }), /scale must be finite/);
+});
+
+
+test('3D view rejects unsupported modes before creating WebGL resources', () => {
+  assert.throws(() => new GlobeView({ getContext() {} }, { mode: 'planet' }), /mode must be globe or planar/);
+});
+
+test('globe texture adapter validates its URL before image loading', async () => {
+  const globe = Object.create(GlobeView.prototype);
+  await assert.rejects(() => globe.loadTexture(''), /URL is required/);
+});
+
+test('Capillary terrain adapter validates and forwards the versioned hand-off', async () => {
+  const view = Object.create(GlobeView.prototype);
+  let received;
+  view.loadCOGDEM = async options => {
+    received = options;
+    return { bounds:[0,0,1,1], sourceWidth:101, sourceHeight:101, min:5, max:25, renderedCells:100, validVertices:121, hillshade:true };
+  };
+  const manifest = {
+    type:'CapillaryTerrain', schemaVersion:'1.0.0',
+    asset:{ href:'dem.tif', mediaType:'image/tiff; application=geotiff; profile=cloud-optimized', role:'elevation' },
+    grid:{ crs:'EPSG:4326', bounds:[0,0,1,1] },
+    elevation:{ units:'m', verticalDatum:'EGM96', nodata:-9999, scale:0.1, offset:5 },
+    provenance:{ producer:'Capillary', operation:'terrain-export' }
+  };
+  const result = await view.loadCapillaryTerrain(manifest,{baseUrl:'https://example.org/cube/manifest.json',maxSize:128});
+  assert.equal(received.url,'https://example.org/cube/dem.tif');
+  assert.equal(received.scale,0.1); assert.equal(received.offset,5);
+  assert.equal(received.nodata,-9999); assert.equal(received.verticalDatum,'EGM96');
+  assert.equal(received.maxSize,128); assert.deepEqual(received.expectedBounds,[0,0,1,1]); assert.equal(result.schemaVersion,'1.0.0');
+  assert.equal(result.provenance.producer,'Capillary');
+});
+
+test('Capillary terrain adapter rejects missing vertical semantics and CRS', async () => {
+  const view = Object.create(GlobeView.prototype);
+  const manifest = {type:'CapillaryTerrain',schemaVersion:'1.0.0',asset:{href:'https://e.org/dem.tif',mediaType:'image/tiff',role:'elevation'},grid:{crs:'EPSG:3857',bounds:[0,0,1,1]},elevation:{units:'m'},provenance:{producer:'Capillary',operation:'terrain-export'}};
+  await assert.rejects(() => view.loadCapillaryTerrain(manifest), /EPSG:4326 bounds/);
+  manifest.grid.crs='EPSG:4326';
+  await assert.rejects(() => view.loadCapillaryTerrain(manifest), /units and vertical datum/);
+});

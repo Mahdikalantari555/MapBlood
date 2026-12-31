@@ -282,3 +282,24 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 - PMTiles currently supports raster PNG/JPEG/WebP archives only; MVT decoding is pending.
 - Zonal statistics are approximate over the bounded preview grid.
 - Vector styling, labels, terrain and full browser integration tests are not implemented yet.
+
+
+## Optional 3D globe and elevation surface
+
+The optional 3D renderer is loaded only when requested and uses a separate canvas. `createGlobe(canvas, { mode: 'globe' })` creates a rotatable globe; `create3DView(canvas, { mode: 'planar' })` creates a planar terrain scene. Both support pointer rotation and wheel zoom. `setMode('globe'|'planar')` switches the current view. Globe imagery accepts a CORS-accessible 2:1 equirectangular image via `loadTexture(url)`; `clearTexture()` restores the stylised surface. Planar terrain uses a local normalized XY extent with display-only vertical exaggeration.
+
+```js
+const globe = await map.createGlobe(document.querySelector('#globe'), { mode: 'globe', elevationScale: 0.00002 });
+globe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], values: [12,18,10,20,45,22,9,16,11] });
+// Or load an EPSG:4326 COG DEM (HTTP range/CORS access required):
+await globe.loadTexture('https://example.org/equirectangular-earth.jpg'); // 2:1 image, CORS required
+const dem = await globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 256 });
+// Or consume a CapillaryTerrain v1 manifest (units, vertical datum, scale/offset, provenance):
+const terrain = await globe.loadCapillaryTerrain(manifest, { baseUrl: 'https://example.org/terrain/manifest.json' });
+console.log(dem.min, dem.max, dem.renderedCells, dem.lodLevels);\n// Switch to planar 3D terrain using the same loaded DEM:\nglobe.setMode('planar');\n// Or create a dedicated planar scene:\n// const terrain = await map.create3DView(terrainCanvas, { mode: 'planar', elevationScale: 0.18 });
+// Remove the imagery layer when no longer needed:
+// globe.clearTexture();
+// Later: globe.dispose();
+```
+
+`globe.loadCOGDEM({ url, band?, maxSize?, nodata?, scale?, offset?, verticalUnits?, verticalDatum? })` loads a geographic EPSG:4326 COG, downsamples it to at most 256×256, and returns source/preview dimensions and the elevation range. `globe.loadCapillaryTerrain(manifest, { baseUrl? })` validates a `CapillaryTerrain` v1 manifest, requires explicit EPSG:4326 bounds, elevation units, vertical datum and provenance, resolves the asset URL, applies declared NoData/scale/offset, and checks manifest bounds against the COG. NoData cells are excluded from terrain triangles rather than interpolated; metadata reports valid vertices and rendered cells. COG DEMs enable a CPU-generated hillshade by default (45° light altitude, 315° azimuth); pass `hillshade: false` or override `lightAzimuth` / `lightAltitude`. Projected DEM reprojection and tiled terrain streaming are not supported yet. DEMs are bounded to 256×256 by default and produce four mesh LOD levels (grid strides 1, 2, 4 and 8), selected by camera distance. NoData regions are excluded from every LOD mesh. In planar mode, height is normalized to the loaded data range before applying `elevationScale`; this is visual exaggeration, not a physical vertical unit. In globe mode, elevation values use the input DEM's linear units and `elevationScale` controls radial exaggeration. `map.destroy()` also disposes all 3D views created by that map.
