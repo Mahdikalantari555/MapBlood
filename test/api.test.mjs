@@ -218,6 +218,7 @@ test('addCOGRGB and addCapillaryCube validate before loading adapters', async ()
 
 test('3D globe is exposed as an optional lazy-loaded API', () => {
   assert.equal(typeof MapBlood.prototype.createGlobe, 'function');
+  assert.equal(typeof MapBlood.prototype.create3DView, 'function');
 });
 
 import { GlobeView } from '../demo/globe.js';
@@ -246,8 +247,15 @@ test('3D elevation grid validates dimensions and values without a browser', () =
 test('planar terrain maps geographic bounds to a flat local surface', () => {
   const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
   const metadata = view.setElevationGrid({ width: 3, height: 3, bounds: [10, 20, 12, 22], values: [0,1,2,3,4,5,6,7,8] });
-  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-3)), [1,-1,.8]);
+  assert.equal(metadata.mode, 'planar'); assert.deepEqual(Array.from(view.terrain.p.slice(0,3)), [-1,1,0]); assert.deepEqual(Array.from(view.terrain.p.slice(-3)), [1,-1,.1]);
   assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [8,2,0,0]);
+  assert.equal(view.setMode('globe'), 'globe'); assert.equal(view.mode, 'globe');
+});
+
+test('terrain LOD builds progressively coarser meshes for a 9 by 9 grid', () => {
+  const view = Object.create(GlobeView.prototype); view.gl = { deleteBuffer() {} }; view.mode = 'planar'; view.elevationScale = 0.1; view.upload = mesh => ({ p: mesh.p, lods: mesh.lods.map(data => ({ buffer: data, count: data.length })), count: mesh.lods[0].length }); view.render = () => {};
+  const metadata = view.setElevationGrid({ width: 9, height: 9, values: Array.from({length:81},(_,i)=>i) });
+  assert.deepEqual(metadata.lodLevels.map(level => level.triangles), [128,32,8,2]);
 });
 
 test('COG DEM adapter validates options before network or decoder work', async () => {
