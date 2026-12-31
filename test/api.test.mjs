@@ -248,3 +248,9 @@ test('COG DEM adapter validates options before network or decoder work', async (
   await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', band: -1 }), /non-negative/);
   await assert.rejects(() => globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 512 }), /2 to 256/);
 });
+
+
+test('globe texture adapter validates its URL before image loading', async () => {
+  const globe = Object.create(GlobeView.prototype);
+  await assert.rejects(() => globe.loadTexture(''), /URL is required/);
+});
