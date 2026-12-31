@@ -2,7 +2,7 @@
 
 A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.4.2.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include an optional lazy-loaded 3D globe and planar DEM terrain view with four distance-selected mesh LODs and a versioned CapillaryTerrain manifest consumer, raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **30,685 bytes** against a 30 KB CI budget.
+**Status: v0.4.3.** Live demo: https://mapblood.bloodpkgs.org (GitHub Pages from `docs/`). The Blood → WebAssembly projection core and WebGL renderer include an optional lazy-loaded 3D globe and planar DEM terrain view with four distance-selected mesh LODs and a versioned CapillaryTerrain manifest consumer, raster basemaps (XYZ, WMS 1.3.0/1.1.1, WMTS, raster PMTiles), GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests (including WGS84 UTM), three-band RGB composites with per-band stretches, STAC search, date-indexed COG series, CapillaryCube manifests with an uncertainty layer, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The core renderer is dependency-free; the COG and PMTiles adapters lazily load the optional `geotiff` / `pmtiles` packages. Measured core payload (JS + WASM, gzip, `npm run check:size`): **30,685 bytes** against a 30 KB CI budget.
 Optional extras (`mapblood/extras`, ~14.5 KB gzip, loaded only when imported) add GeoJSON clustering/heatmap, CSV points, a declarative JSON map spec, Persian/RTL controls, spectral profiles, draw/edit + measurement, offline tile packs and accessibility helpers; `mapblood/react` and `mapblood/vue` are separate wrapper entry points. Further optional entry points: `mapblood/webgpu` (WebGPU raster-tile renderer with WebGL fallback, demo toggle) and `mapblood/bloodgeo` (routes blood-geo/duckblood GeoJSON/GeoJSONSeq/COG/raster-PMTiles outputs into the map; see `docs/BLOODGEO.md`). The demo links an interactive benchmark page (`docs/benchmark.html`) that measures sizes, core-math timing and render fps live in the visitor's browser.
 
 ## Why MapBlood
@@ -16,7 +16,7 @@ Its intended ecosystem pairing is [Capillary](https://capillary.bloodpkgs.org): 
 With the Blood package manager (installs the Blood core package from GitHub):
 
 ```sh
-blood pkg add github:Mahdikalantari555/MapBlood@v0.4.2 --name=mapblood
+blood pkg add github:Mahdikalantari555/MapBlood@v0.4.3 --name=mapblood
 ```
 
 The browser library itself is plain JS + Wasm with no build step: copy

@@ -1,0 +1,10 @@
+namespace mapblood
+
+// MapBlood: a light Earth-observation web map engine. The Blood core
+// (pkg/core) owns the map math and compiles to WebAssembly; the browser
+// host in demo/ owns canvas, WebGL and input. This root package exists
+// so `blood pkg add` can install MapBlood from GitHub.
+
+pub fn version() -> str {
+    "0.4.3"
+}
