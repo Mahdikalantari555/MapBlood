@@ -282,4 +282,16 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 - PMTiles currently supports raster PNG/JPEG/WebP archives only; MVT decoding is pending.
 - Zonal statistics are approximate over the bounded preview grid.
 - Vector styling, labels, terrain and full browser integration tests are not implemented yet.
-\n\n## Optional 3D globe and elevation surface\n\nThe 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, and an in-memory regular elevation grid.\n\n```js\nconst globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });\nglobe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], values: [12,18,10,20,45,22,9,16,11] });\n// Later: globe.dispose();\n```\n\nElevation values use the input DEM's linear units; `elevationScale` controls visual exaggeration. This initial renderer does not yet load COGs, reproject DEMs, build terrain LOD, calculate hillshade, or synchronise its camera with the 2D map.\n
+
+
+## Optional 3D globe and elevation surface
+
+The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, and an in-memory regular elevation grid.
+
+```js
+const globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });
+globe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], values: [12,18,10,20,45,22,9,16,11] });
+// Later: globe.dispose();
+```
+
+Elevation values use the input DEM's linear units; `elevationScale` controls visual exaggeration. This initial renderer does not yet load COGs, reproject DEMs, build terrain LOD, calculate hillshade, or synchronise its camera with the 2D map.
