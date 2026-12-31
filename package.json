@@ -1,0 +1,32 @@
+{
+  "name": "mapblood",
+  "version": "0.2.0",
+  "description": "A lightweight WebGL map engine for Earth observation",
+  "type": "module",
+  "main": "./demo/mapblood.js",
+  "module": "./demo/mapblood.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./demo/mapblood.js"
+    }
+  },
+  "files": [
+    "demo/mapblood.js",
+    "demo/core.wasm",
+    "index.d.ts",
+    "README.md",
+    "LICENSE",
+    "docs/API.md"
+  ],
+  "scripts": {
+    "test": "node test/core.test.mjs",
+    "check:size": "node scripts/check-size.mjs",
+    "check": "node --check demo/mapblood.js && npm test && npm run check:size"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

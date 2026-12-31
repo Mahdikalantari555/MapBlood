@@ -1,95 +1,98 @@
 # MapBlood
 
-A light, fast web map built for Earth observation — not just streets.
+A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.1 prototype.** Raster tiles, smooth pan/zoom with inertia,
-GeoJSON points/lines/polygons and click popups work today. Vector tiles,
-styling, labels and terrain do not exist yet. This is not a MapLibre
-replacement yet; it is the measured first step toward one.
+**Status: v0.2 foundations in development.** The repository includes a Blood → WebAssembly projection core and a dependency-free browser renderer with raster tiles, GeoJSON overlays, pointer/touch navigation, zoom controls, parent-tile fallback, tile fading and a small public API.
 
-![MapBlood demo over Khuzestan sugarcane fields](demo/screenshot.png)
+## Why MapBlood
 
-## Why
+Leaflet is compact and approachable; MapLibre is a powerful general-purpose WebGL renderer. MapBlood targets the space between them: a small map engine where Earth-observation rasters and time series are first-class concepts.
 
-Leaflet is light but renders with DOM/SVG and slows down under heavy data.
-MapLibre is fast WebGL but large and street-map first. The gap between
-them — a small, fast engine designed for satellite imagery, raster data
-and time series — is where MapBlood sits.
+Its intended ecosystem pairing is [Capillary](https://capillary.bloodpkgs.org): Capillary prepares and discovers geospatial data; MapBlood displays it.
 
-MapBlood is the display half of a pair: [Capillary](https://capillary.bloodpkgs.org)
-prepares geospatial data (STAC search, multi-date cubes, indices, cloud
-masks); MapBlood shows it. Capillary stays infrastructure; MapBlood is
-the product people embed in a page.
+## Quick start
 
-## Measured, not claimed
+Serve the repository over HTTP (WASM and raster requests cannot be loaded reliably from a `file://` URL):
 
-| | MapBlood v0.1 | Leaflet 1.9 | MapLibre GL JS 6 |
-|---|---|---|---|
-| Library size (gzip) | **12.8 KB** (3.6 KB JS + 9.1 KB Wasm) | ~42 KB | ~270 KB |
-| Dependencies | 0 | 0 | 0 |
-| Rendering | WebGL | DOM/SVG | WebGL |
-| Core map math | Blood → WebAssembly | JS | JS |
+```sh
+cd demo
+python3 -m http.server 8000
+```
 
-Core math benchmark (Node, this machine): visible-tile enumeration +
-projection = **0.60 µs per frame**. Rendering is one textured quad per
-tile; the frame budget is spent on tile loading, not math.
+Open http://localhost:8000.
 
-Honest limits of the comparison: Leaflet and MapLibre do far more today
-(vector tiles, styling, labels, controls, plugins, a decade of edge
-cases). The size gap is real; the feature gap is also real.
+The public browser API is dependency-free. Load the Blood core, create a map and add GeoJSON:
+
+```js
+import { loadCore, MapBlood } from './mapblood.js';
+
+const core = await loadCore('./core.wasm');
+const map = new MapBlood(document.querySelector('canvas'), core, {
+  center: [48.28, 31.03],
+  zoom: 10,
+  tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  attribution: '© OpenStreetMap contributors'
+});
+
+map.addLayer({
+  type: 'Feature',
+  properties: { name: 'Sample' },
+  geometry: { type: 'Point', coordinates: [48.28, 31.03] }
+});
+```
+
+## API
+
+- `loadCore(url)`: fetch and instantiate the compiled Blood WebAssembly core.
+- `new MapBlood(canvas, core, options)`: create a map.
+- `setView([lon, lat], zoom)`, `setZoom(zoom)`, `zoomIn()`, `zoomOut()`, `resetView()`.
+- `setTileUrl(template, attribution)`: replace the raster tile source. Templates use `{z}`, `{x}`, and `{y}`.
+- `addLayer(geojson)`, `addGeoJSON(geojson)`, `setGeoJSON(geojson)`.
+- `addMarker(element, [lon, lat])`: attach a themeable HTML marker; returns a removable handle.
+- `on(event, callback)`: subscribe to `move`, `zoom`, and `tileerror`; returns an unsubscribe function.
+- `destroy()`: release WebGL textures, markers and resize observation.
+
+See [API documentation](docs/API.md) and [feature roadmap](FEATURES.md).
 
 ## Architecture
 
 ```
-pkg/core/core.blood   Blood core: Web-Mercator projection, inverse
-                      projection, visible-tile enumeration.
-                      Compiled to WebAssembly (wasm32-unknown-unknown,
-                      --emit cdylib). No imports, no syscalls.
-demo/mapblood.js      JS host: canvas, tile cache, WebGL renderer,
-                      pan/zoom/inertia, GeoJSON overlay, popups.
-demo/index.html       Demo page (satellite + streets, Khuzestan).
-test/core.test.mjs    Node tests for the core: known tile, round-trip,
-                      antimeridian wrap, benchmark.
+pkg/core/core.blood   Blood projection and visible-tile math
+        │
+        ▼ wasm32-unknown-unknown
+demo/core.wasm        Compiled WebAssembly core
+        │
+        ▼
+demo/mapblood.js      Browser host, WebGL renderer, tile cache and input
+        │
+        ▼
+demo/index.html       Interactive demo and controls
 ```
 
-The split is deliberate. Blood owns the math that must be identical
-everywhere and can later run natively beside Capillary; JS owns the
-browser. The boundary is one shared Float64 buffer — no string
-marshalling, no per-frame allocation in the core.
+Blood owns reusable projection and tile mathematics. JavaScript owns browser APIs, tile loading, WebGL, input and HTML integration.
 
-Blood-to-Wasm facts this relies on, verified locally with Blood 0.0.23
-and `wasm-ld`: `--target wasm32-unknown-unknown --emit cdylib` produces
-a module with `@export`ed functions callable from JS; `blood_alloc`
-provides the shared buffer. Blood is pre-alpha and will change; the
-core is small enough to port if it does.
+## Development
 
-## Run the demo
+Requirements: Node.js 20+ for tests and package scripts. Rebuilding the WASM core additionally requires the Blood 0.0.23 toolchain.
 
 ```sh
-cd demo && python3 -m http.server 8000
-# open http://localhost:8000
+npm test
+npm run check:size
+npm run check
 ```
 
 Rebuild the core:
 
 ```sh
-blood build core --target wasm32-unknown-unknown --release --opt 2 \
-  --emit cdylib -o demo/core.wasm
-node test/core.test.mjs
+blood build core --target wasm32-unknown-unknown --release --opt 2 --emit cdylib -o demo/core.wasm
 ```
 
-## Roadmap
+The GitHub Actions workflow runs syntax checks, core tests and the compressed-size budget on pushes and pull requests.
 
-- **v0.1 (now):** raster tiles, pan/zoom/inertia, GeoJSON overlay,
-  popups, satellite/streets switch. Under 100 KB total — measured 26.8 KB.
-- **v0.2:** tile fade-in and parent-tile fallback while loading, touch
-  pinch zoom, markers with HTML, scale/attribution controls, npm package.
-- **v0.3:** raster data layers from Capillary — COG windows, index
-  rasters (NDVI/CWC) with colour ramps and opacity, time slider over a
-  multi-date cube. This is the Earth-observation differentiator.
-- **v0.4:** vector tiles (MVT) with a minimal style spec, labels.
-- **Later:** WebGPU renderer, terrain, 3D, offline tile packs.
+## Scope and honest limits
+
+The v0.2 foundations do not imply complete MapLibre parity. The renderer currently focuses on raster tiles and basic GeoJSON point/line/polygon display. Advanced polygon styling, vector tiles, labels, terrain, direct COG reading, PMTiles and EO temporal layers remain roadmap work. Benchmark claims must be reproduced from the current source before publication.
 
 ## Licence
 
-MIT.
+MIT. See [LICENSE](LICENSE).

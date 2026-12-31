@@ -54,6 +54,10 @@ for (let i = 0; i < n2; i++) {
 }
 check('antimeridian wrap', wrapped && !bad, `count=${n2}`);
 
+// Buffer contracts must reject undersized output buffers.
+check('project rejects short buffer', ex.project(0, 0, 1, ptr, 1) === -1);
+check('visible_tiles rejects short buffer', ex.visible_tiles(0, 0, 4, 1024, 768, ptr, 1) === -1);
+
 // Benchmark: visible_tiles + project, the per-frame core work.
 const t0 = performance.now();
 const N = 200000;

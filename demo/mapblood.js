@@ -1,14 +1,19 @@
-// MapBlood v0.1 — a light, fast web map for Earth observation.
+// MapBlood v0.2 — a light, fast web map for Earth observation.
 // Blood core (WebAssembly) owns projection and tile math;
 // this host owns the canvas, tile cache and WebGL rendering.
 // No dependencies. Raster tiles + GeoJSON points/lines + popup.
 
 export async function loadCore(url) {
-  const bytes = await (await fetch(url)).arrayBuffer();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`MapBlood WASM request failed: ${response.status} ${response.statusText}`);
+  const bytes = await response.arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const ex = instance.exports;
   if (ex.__wasm_call_ctors) ex.__wasm_call_ctors();
+  for (const name of ['memory', 'blood_alloc', 'project', 'unproject', 'visible_tiles'])
+    if (!(name in ex)) throw new Error(`MapBlood WASM is missing export: ${name}`);
   const ptr = ex.blood_alloc(4096 * 8, 16) >>> 0;
+  if (!ptr) throw new Error('MapBlood WASM memory allocation failed');
   const buf = () => new Float64Array(ex.memory.buffer, ptr, 4096);
   return {
     project(lon, lat, zoom) {
@@ -37,12 +42,16 @@ void main(){ gl_FragColor=c; }`;
 
 function program(gl, fs) {
   const sh = (type, src) => {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s;
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`MapBlood shader compilation failed: ${gl.getShaderInfoLog(s)}`);
+    return s;
   };
   const pr = gl.createProgram();
   gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
   gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(pr); return pr;
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(`MapBlood shader link failed: ${gl.getProgramInfoLog(pr)}`);
+  return pr;
 }
 
 export class MapBlood {
@@ -50,35 +59,112 @@ export class MapBlood {
     this.canvas = canvas; this.core = core;
     this.center = opts.center || [51.389, 35.6892];
     this.zoom = opts.zoom ?? 10;
+    if (!Array.isArray(this.center) || this.center.length !== 2 || !this.center.every(Number.isFinite) || !Number.isFinite(this.zoom))
+      throw new TypeError('center and zoom must contain finite numbers');
     this.tileUrl = opts.tileUrl || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     this.attribution = opts.attribution || '© OpenStreetMap contributors';
     this.tiles = new Map();       // key -> {tex, ready}
     this.features = [];           // GeoJSON features
     this.onClickFeature = opts.onClickFeature || null;
-    const gl = this.gl = canvas.getContext('webgl', { antialias: true });
+    this.minZoom = opts.minZoom ?? 2; this.maxZoom = opts.maxZoom ?? 19;
+    this.maxTiles = opts.maxTiles ?? 256; this.tileFadeDuration = opts.tileFadeDuration ?? 180;
+    this.onTileError = opts.onTileError || null; this.onMove = opts.onMove || null;
+    this.markers = new Set(); this.listeners = new Map(); this.pointers = new Map();
+    this.gl = canvas.getContext('webgl', { antialias: true });
+    if (!this.gl) throw new Error('WebGL is unavailable');
+    const gl = this.gl;
     this.progTex = program(gl, FS_TEX);
     this.progCol = program(gl, FS_COL);
     this.vbo = gl.createBuffer();
     this.vel = [0, 0]; this.drag = null; this.dirty = true;
     this.bindInput();
     this.resize();
-    const loop = () => { this.frame(); requestAnimationFrame(loop); };
-    requestAnimationFrame(loop);
+    this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
+    this.resizeObserver?.observe(canvas);
+    this.raf = requestAnimationFrame(() => this.frame());
   }
 
   resize() {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    this.canvas.width = w * dpr; this.canvas.height = h * dpr;
-    this.w = w; this.h = h; this.dpr = dpr; this.dirty = true;
+    if (!w || !h) return;
+    this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
+    this.w = w; this.h = h; this.dpr = dpr; this.dirty = true; this.schedule();
   }
+
+  schedule() {
+    if (this.raf == null) this.raf = requestAnimationFrame(() => { this.raf = null; this.frame(); });
+  }
+
+  on(type, callback) {
+    if (typeof callback !== 'function') throw new TypeError('callback must be a function');
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(callback);
+    return () => this.listeners.get(type)?.delete(callback);
+  }
+
+  emit(type, detail) { for (const fn of this.listeners.get(type) || []) fn(detail); }
+
+  setView(center, zoom = this.zoom) {
+    if (!Array.isArray(center) || center.length !== 2 || !center.every(Number.isFinite) || !Number.isFinite(zoom))
+      throw new TypeError('center must be [longitude, latitude] and zoom must be finite');
+    this.center = [Math.max(-180, Math.min(180, center[0])), Math.max(-85.05112878, Math.min(85.05112878, center[1]))];
+    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
+    this.dirty = true; this.schedule(); this.emit('move', { center: [...this.center], zoom: this.zoom });
+    return this;
+  }
+
+  setZoom(zoom, anchor = [this.w / 2, this.h / 2]) {
+    if (!Number.isFinite(zoom) || !Array.isArray(anchor) || anchor.length !== 2 || !anchor.every(Number.isFinite))
+      throw new TypeError('zoom and anchor must be finite numbers');
+    const before = this.screenToLonLat(anchor[0], anchor[1]);
+    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
+    const after = this.screenToLonLat(anchor[0], anchor[1]);
+    this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
+    this.dirty = true; this.schedule(); this.emit('zoom', this.zoom); return this;
+  }
+
+  zoomIn() { return this.setZoom(this.zoom + 1); }
+  zoomOut() { return this.setZoom(this.zoom - 1); }
+  resetView() { return this.setView(this.initialCenter, this.initialZoom); }
 
   setTileUrl(url, attribution) {
     this.tileUrl = url; if (attribution) this.attribution = attribution;
-    this.tiles.clear(); this.dirty = true;
+    for (const t of this.tiles.values()) if (t.tex) this.gl.deleteTexture(t.tex);
+    this.tiles.clear(); this.dirty = true; this.schedule();
   }
 
-  addGeoJSON(fc) { this.features.push(...(fc.features || [fc])); this.dirty = true; }
+  addGeoJSON(fc) { this.features.push(...(fc.features || [fc])); this.dirty = true; this.schedule(); return this; }
+  addLayer(layer) {
+    const features = layer?.type === 'FeatureCollection' ? layer.features : layer?.type === 'Feature' ? [layer] : layer?.features;
+    if (!Array.isArray(features)) throw new TypeError('addLayer expects a GeoJSON Feature or FeatureCollection');
+    this.features.push(...features); this.dirty = true; this.schedule();
+    return { remove: () => { this.features = this.features.filter(f => !features.includes(f)); this.dirty = true; this.schedule(); } };
+  }
+  setGeoJSON(fc) { this.features = [...(fc.features || [fc])]; this.dirty = true; this.schedule(); return this; }
+  addMarker(element, lngLat) {
+    if (!(element instanceof HTMLElement)) throw new TypeError('marker must be an HTMLElement');
+    if (!Array.isArray(lngLat) || lngLat.length !== 2 || !lngLat.every(Number.isFinite)) throw new TypeError('lngLat must be [longitude, latitude]');
+    const node = { element, lngLat: [...lngLat] }; element.style.position = 'absolute';
+    element.style.pointerEvents = 'auto'; this.canvas.parentElement.append(element); this.markers.add(node); this.positionMarkers();
+    return { remove: () => { element.remove(); this.markers.delete(node); } };
+  }
+
+  positionMarkers() {
+    for (const m of this.markers) {
+      const [x, y] = this.lonLatToScreen(...m.lngLat);
+      m.element.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+      m.element.hidden = x < -40 || y < -40 || x > this.w + 40 || y > this.h + 40;
+    }
+  }
+
+  destroy() {
+    if (this.raf != null) cancelAnimationFrame(this.raf);
+    this.resizeObserver?.disconnect();
+    for (const t of this.tiles.values()) if (t.tex) this.gl.deleteTexture(t.tex);
+    for (const m of this.markers) m.element.remove();
+    this.tiles.clear(); this.markers.clear(); this.listeners.clear();
+  }
 
   // Screen pixel -> lon/lat, via the Blood core.
   screenToLonLat(px, py) {
@@ -98,39 +184,61 @@ export class MapBlood {
     const c = this.canvas;
     c.style.touchAction = 'none'; c.style.cursor = 'grab';
     c.addEventListener('pointerdown', e => {
-      this.drag = { x: e.clientX, y: e.clientY, moved: 0 };
-      this.vel = [0, 0]; c.setPointerCapture(e.pointerId); c.style.cursor = 'grabbing';
+      c.setPointerCapture(e.pointerId); this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.vel = [0, 0]; c.style.cursor = 'grabbing';
+      if (this.pointers.size === 1) this.drag = { x: e.clientX, y: e.clientY, moved: 0 };
+      if (this.pointers.size === 2) {
+        const p = [...this.pointers.values()];
+        this.pinch = { distance: Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y), zoom: this.zoom };
+        this.drag = null;
+      }
     });
     c.addEventListener('pointermove', e => {
+      if (!this.pointers.has(e.pointerId)) return;
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pointers.size >= 2 && this.pinch) {
+        const p = [...this.pointers.values()], distance = Math.max(1, Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y));
+        const rect = c.getBoundingClientRect(), anchor = [(p[0].x+p[1].x)/2-rect.left,(p[0].y+p[1].y)/2-rect.top];
+        this.setZoom(this.pinch.zoom + Math.log2(distance / Math.max(1,this.pinch.distance)), anchor);
+        return;
+      }
       if (!this.drag) return;
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       this.drag.x = e.clientX; this.drag.y = e.clientY;
       this.drag.moved += Math.abs(dx) + Math.abs(dy);
       this.panBy(dx, dy); this.vel = [dx, dy];
     });
-    c.addEventListener('pointerup', e => {
+    const finishPointer = e => {
+      const wasSingle = this.pointers.size === 1 && this.drag;
+      if (wasSingle && this.drag.moved < 4) {
+        const now = performance.now();
+        if (this.lastTap && now - this.lastTap < 280) { const r=c.getBoundingClientRect(); this.setZoom(this.zoom+1,[e.clientX-r.left,e.clientY-r.top]); this.lastTap=0; }
+        else { this.lastTap=now; this.handleClick(e); }
+      }
+      this.pointers.delete(e.pointerId); this.pinch = null; this.drag = null;
       c.style.cursor = 'grab';
-      if (this.drag && this.drag.moved < 4) this.handleClick(e);
-      this.drag = null;
-    });
+    };
+    c.addEventListener('pointerup', finishPointer);
+    c.addEventListener('pointercancel', finishPointer);
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const dz = -e.deltaY * 0.002;
       const r = c.getBoundingClientRect();
       const before = this.screenToLonLat(e.clientX - r.left, e.clientY - r.top);
-      this.zoom = Math.max(2, Math.min(19, this.zoom + dz));
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom + dz));
       const after = this.screenToLonLat(e.clientX - r.left, e.clientY - r.top);
       this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
-      this.dirty = true;
+      this.dirty = true; this.schedule();
     }, { passive: false });
     addEventListener('resize', () => this.resize());
+    this.initialCenter = [...this.center]; this.initialZoom = this.zoom;
   }
 
   panBy(dx, dy) {
     const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
     const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
     this.center = this.core.unproject(cx - dx / scale, cy - dy / scale, z);
-    this.dirty = true;
+    this.dirty = true; this.schedule(); this.positionMarkers();
   }
 
   handleClick(e) {
@@ -150,8 +258,12 @@ export class MapBlood {
     const key = `${z}/${x}/${y}`;
     let t = this.tiles.get(key);
     if (t) return t;
-    t = { tex: null, ready: false };
+    t = { tex: null, ready: false, failed: false, loadedAt: 0, lastUsed: performance.now() };
     this.tiles.set(key, t);
+    if (this.tiles.size > this.maxTiles) {
+      const candidates = [...this.tiles.entries()].filter(([k,v]) => k !== key && v.ready).sort((a,b) => a[1].lastUsed-b[1].lastUsed);
+      while (this.tiles.size > this.maxTiles && candidates.length) { const [oldKey, old] = candidates.shift(); this.gl.deleteTexture(old.tex); this.tiles.delete(oldKey); }
+    }
     const img = new Image();
     const src = this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
     // WebGL textures need CORS for cross-origin tiles; same-origin
@@ -167,19 +279,19 @@ export class MapBlood {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      t.ready = true; this.dirty = true;
+      t.ready = true; t.loadedAt = performance.now(); t.lastUsed = t.loadedAt; this.dirty = true; this.schedule();
     };
-    img.onerror = () => console.log('tile error', src);
+    img.onerror = () => { t.failed = true; this.onTileError?.({ z, x, y, url: src }); this.emit('tileerror', { z, x, y, url: src }); };
     img.src = src;
     return t;
   }
 
-  quad(x, y, size) {
+  quad(x, y, size, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
     const { w, h } = this;
     const X = px => px / w * 2 - 1, Y = py => 1 - py / h * 2;
     return new Float32Array([
-      X(x), Y(y), 0, 0, X(x + size), Y(y), 1, 0, X(x), Y(y + size), 0, 1,
-      X(x + size), Y(y), 1, 0, X(x + size), Y(y + size), 1, 1, X(x), Y(y + size), 0, 1,
+      X(x), Y(y), u0, v0, X(x + size), Y(y), u1, v0, X(x), Y(y + size), u0, v1,
+      X(x + size), Y(y), u1, v0, X(x + size), Y(y + size), u1, v1, X(x), Y(y + size), u0, v1,
     ]);
   }
 
@@ -209,12 +321,26 @@ export class MapBlood {
     gl.vertexAttribPointer(pLoc, 2, gl.FLOAT, false, 16, 0);
     gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
     for (const [tx, ty, px, py] of tiles) {
-      const t = this.tile(z, tx, ty);
-      if (!t.ready) { this.dirty = true; continue; }
+      const t = this.tile(z, tx, ty); t.lastUsed = performance.now();
       const sx = this.w / 2 + (px - this.w / scale / 2) * scale;
       const sy = this.h / 2 + (py - this.h / scale / 2) * scale;
-      gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.bufferData(gl.ARRAY_BUFFER, this.quad(sx, sy, size), gl.DYNAMIC_DRAW);
+      let texture = t, uv = [0, 0, 1, 1];
+      // Keep the previous zoom level visible while a sharper child tile loads.
+      if (!t.ready && z > this.minZoom) {
+        const parent = this.tile(z - 1, Math.floor(tx / 2), Math.floor(ty / 2));
+        if (parent.ready) {
+          texture = parent;
+          const u = (tx % 2) * 0.5, v = (ty % 2) * 0.5;
+          uv = [u, v, u + 0.5, v + 0.5];
+        }
+      }
+      if (!texture.ready) continue;
+      const age = performance.now() - texture.loadedAt;
+      const alpha = texture === t && this.tileFadeDuration > 0 ? Math.min(1, age / this.tileFadeDuration) : 1;
+      if (alpha < 1) { this.dirty = true; this.schedule(); }
+      gl.bindTexture(gl.TEXTURE_2D, texture.tex);
+      gl.uniform1f(gl.getUniformLocation(this.progTex, 'a'), alpha);
+      gl.bufferData(gl.ARRAY_BUFFER, this.quad(sx, sy, size, ...uv), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
@@ -246,5 +372,6 @@ export class MapBlood {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, pts.length / 2);
       }
     }
+    this.positionMarkers();
   }
 }
