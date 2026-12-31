@@ -37,9 +37,8 @@ Four distance-selected terrain mesh LODs are generated for every DEM; projected
 DEM reprojection, tiled streaming, and 2D/3D camera synchronisation remain planned; equirectangular globe imagery textures and hillshade are
 implemented in the current 3D foundation. A vector MVT renderer
 remains outstanding. The CI-enforced gzip budget is **30 KB**; the
-measured JS + WASM payload is **27,479 bytes gzip**
-measured JS + WASM payload is **28,244 bytes gzip** (extras module
-12,680 bytes gzip, optional and outside the core budget)
+measured JS + WASM payload is **30,685 bytes gzip** (extras module
+14,500 bytes gzip, optional and outside the core budget)
 (`npm run check:size`, 2026-12-31). Headless-browser smoke verification
 of the demo/Pages build is recorded in TODO.md; full browser
 interaction coverage remains outstanding.
@@ -161,7 +160,7 @@ Minimum capabilities for the replacement, with current status:
 | 3 | GeoJSON layer with markers/popups | ✅ popups in v0.1; HTML markers in v0.2 |
 | 4 | Reset-camera button and zoom controls | 🔨 v0.2 (standard controls) |
 | 5 | Full theming to match the site's dark glass/mint design language | 🔨 v0.2 (controls/markers must be styleable, no baked-in look) |
-| 6 | Dependency-free core, light (28,244 B gzip JS+WASM measured 2026-12-31; COG/PMTiles adapters optional) | ✅ measured; guarded by the size-budget CI |
+| 6 | Dependency-free core, light (30,685 B gzip JS+WASM measured 2026-12-31; COG/PMTiles adapters optional) | ✅ measured; guarded by the size-budget CI |
 | 7 | All external APIs free and keyless, working on any network | ✅ by tile-source choice; keep it a hard rule for the demo |
 | 8 | Clean fallback when tiles are unavailable | 🔨 v0.2 (parent-tile fallback + fade-in; no broken/blank panel) |
 

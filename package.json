@@ -44,7 +44,8 @@
     "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs",
     "check:size": "node scripts/check-size.mjs",
     "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node scripts/check-demo.mjs && npm test && npm run check:size",
-    "build:docs": "node scripts/build-docs.mjs"
+    "build:docs": "node scripts/build-docs.mjs",
+    "bench": "node scripts/bench-core.mjs"
   },
   "engines": {
     "node": ">=20"

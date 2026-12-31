@@ -10,6 +10,81 @@ function makeSphere(){
  for(let y=0;y<=ny;y++)for(let x=0;x<=nx;x++){const lo=x/nx*2*Math.PI-Math.PI,la=Math.PI/2-y/ny*Math.PI,k=Math.cos(la);p.push(k*Math.sin(lo),Math.sin(la),k*Math.cos(lo));uv.push(x/nx,y/ny);const land=Math.sin(lo*2.7+Math.sin(la*4))*Math.cos(la*2.1)>.32;c.push(...(land?[.19,.42,.31]:[.08,.25,.43]));if(x<nx&&y<ny){const a=y*(nx+1)+x,b=a+nx+1;i.push(a,b,a+1,b,b+1,a+1);}}
  return {p:new Float32Array(p),c:new Float32Array(c),uv:new Float32Array(uv),i:new Uint16Array(i)};
 }
+
+// Build terrain vertex/colour buffers + 4 LOD index buffers from an
+// elevation grid. Preallocated typed arrays and row-hoisted trig;
+// measured faster than a WASM version once copy-in/out is counted
+// (docs/BENCHMARK.md), so this stays in JS. Exported for tests/bench.
+export function buildTerrainMesh({ values, valid, width, height, bounds, min, max,
+    observedMin, mode, elevationScale, hillshade, azimuth = 315, altitude = 45 }) {
+  const [w, s, e, n] = bounds;
+  const az = azimuth * Math.PI / 180, alt = altitude * Math.PI / 180;
+  const sinAlt = Math.sin(alt), cosAlt = Math.cos(alt);
+  const deltaLon = (e - w) * Math.PI / 180 / (width - 1);
+  const deltaLat = (n - s) * Math.PI / 180 / (height - 1);
+  const dy = Math.max(1, 6371008.8 * Math.abs(deltaLat));
+  const p = new Float32Array(width * height * 3);
+  const c = new Float32Array(width * height * 3);
+  const elevation = (x, y, center) => {
+    const q = Math.max(0, Math.min(height - 1, y)) * width + Math.max(0, Math.min(width - 1, x));
+    return valid && !valid[q] ? center : values[q];
+  };
+  for (let y = 0; y < height; y++) {
+    const lat = n - (n - s) * y / (height - 1), la = lat * Math.PI / 180;
+    const k = Math.cos(la), sinLa = Math.sin(la);
+    const dx = Math.max(1, 6371008.8 * Math.max(0.000001, Math.abs(k)) * Math.abs(deltaLon));
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = row + x, v = values[idx];
+      const lon = w + (e - w) * x / (width - 1), lo = lon * Math.PI / 180;
+      const t = max === min ? 0 : (v - min) / (max - min);
+      let shade = 1;
+      if (hillshade) {
+        const dzdx = (elevation(x + 1, y, v) - elevation(x - 1, y, v)) / (2 * dx);
+        const dzdy = (elevation(x, y - 1, v) - elevation(x, y + 1, v)) / (2 * dy);
+        const slope = Math.atan(Math.hypot(dzdx, dzdy));
+        const aspect = Math.atan2(dzdy, -dzdx);
+        const illum = sinAlt * Math.cos(slope) + cosAlt * Math.sin(slope) * Math.cos(az - aspect);
+        shade = 0.25 + 0.75 * Math.max(0, illum);
+      }
+      if (mode === 'planar') {
+        p[idx * 3] = -1 + 2 * x / (width - 1);
+        p[idx * 3 + 1] = 1 - 2 * y / (height - 1);
+        p[idx * 3 + 2] = (max === min ? 0 : (v - observedMin) / (max - min)) * elevationScale;
+      } else {
+        const r = 1.001 + (v - observedMin) * elevationScale;
+        p[idx * 3] = r * k * Math.sin(lo);
+        p[idx * 3 + 1] = r * sinLa;
+        p[idx * 3 + 2] = r * k * Math.cos(lo);
+      }
+      c[idx * 3] = (0.18 + 0.68 * t) * shade;
+      c[idx * 3 + 1] = (0.34 + 0.42 * (1 - t)) * shade;
+      c[idx * 3 + 2] = (0.16 + 0.12 * (1 - t)) * shade;
+    }
+  }
+  const lods = [];
+  for (const step of [1, 2, 4, 8]) {
+    const cols = Math.ceil((width - 1) / step), rows = Math.ceil((height - 1) / step);
+    const indices = valid ? [] : new Uint16Array(cols * rows * 6);
+    let o = 0;
+    for (let y = 0; y < height - 1; y += step) for (let x = 0; x < width - 1; x += step) {
+      const x2 = Math.min(width - 1, x + step), y2 = Math.min(height - 1, y + step);
+      if (valid) {
+        let cellValid = true;
+        for (let yy = y; yy <= y2 && cellValid; yy++)
+          for (let xx = x; xx <= x2; xx++)
+            if (!valid[yy * width + xx]) { cellValid = false; break; }
+        if (!cellValid) continue;
+      }
+      const a = y * width + x, b = y2 * width + x, cc = y * width + x2, d = y2 * width + x2;
+      if (valid) indices.push(a, b, cc, b, d, cc);
+      else { indices[o++] = a; indices[o++] = b; indices[o++] = cc; indices[o++] = b; indices[o++] = d; indices[o++] = cc; }
+    }
+    lods.push(valid ? new Uint16Array(indices) : indices);
+  }
+  return { p, c, lods, renderedCells: lods[0].length / 6 };
+}
+
 export class GlobeView{
  constructor(canvas,options={}){
   if(!canvas||typeof canvas.getContext!=='function')throw TypeError('GlobeView requires a canvas');
@@ -33,13 +108,9 @@ export class GlobeView{
   const min=grid.min??observedMin,max=grid.max??observedMax;if(!Number.isFinite(min)||!Number.isFinite(max)||min>observedMin||max<observedMax||min>max)throw TypeError('Elevation display range must contain all grid values');
   const hillshade=grid.hillshade===true,azimuth=(grid.lightAzimuth??315),altitude=(grid.lightAltitude??45);
   if(!Number.isFinite(azimuth)||azimuth<0||azimuth>360||!Number.isFinite(altitude)||altitude<0||altitude>90)throw TypeError('Hillshade azimuth must be 0–360 and altitude 0–90 degrees');
-  const az=azimuth*Math.PI/180,alt=altitude*Math.PI/180,[w,s,e,n]=bounds,deltaLon=(e-w)*Math.PI/180/(grid.width-1),deltaLat=(n-s)*Math.PI/180/(grid.height-1),p=[],c=[],i=[];let renderedCells=0;
-  const elevation=(x,y,center)=>{x=Math.max(0,Math.min(grid.width-1,x));y=Math.max(0,Math.min(grid.height-1,y));const q=y*grid.width+x;return valid&&!valid[q]?center:values[q];};
-  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){const lon=w+(e-w)*x/(grid.width-1),lat=n-(n-s)*y/(grid.height-1),lo=lon*Math.PI/180,la=lat*Math.PI/180,v=values[y*grid.width+x],t=max===min?0:(v-min)/(max-min),r=1.001+(v-observedMin)*this.elevationScale,k=Math.cos(la);let shade=1;if(hillshade){const dx=Math.max(1,6371008.8*Math.max(.000001,Math.abs(k))*Math.abs(deltaLon)),dy=Math.max(1,6371008.8*Math.abs(deltaLat)),dzdx=(elevation(x+1,y,v)-elevation(x-1,y,v))/(2*dx),dzdy=(elevation(x,y-1,v)-elevation(x,y+1,v))/(2*dy),slope=Math.atan(Math.hypot(dzdx,dzdy)),aspect=Math.atan2(dzdy,-dzdx),illum=Math.sin(alt)*Math.cos(slope)+Math.cos(alt)*Math.sin(slope)*Math.cos(az-aspect);shade=.25+.75*Math.max(0,illum);}if(this.mode==='planar')p.push(-1+2*x/(grid.width-1),1-2*y/(grid.height-1),(max===min?0:(v-observedMin)/(max-min))*this.elevationScale);else p.push(r*k*Math.sin(lo),r*Math.sin(la),r*k*Math.cos(lo));c.push((.18+.68*t)*shade,(.34+.42*(1-t))*shade,(.16+.12*(1-t))*shade);}
-  const lods=[];for(const step of [1,2,4,8]){const indices=[];for(let y=0;y<grid.height-1;y+=step)for(let x=0;x<grid.width-1;x+=step){const x2=Math.min(grid.width-1,x+step),y2=Math.min(grid.height-1,y+step),a=y*grid.width+x,b=y2*grid.width+x,c=y*grid.width+x2,d=y2*grid.width+x2;let cellValid=true;if(valid){for(let yy=y;yy<=y2&&cellValid;yy++)for(let xx=x;xx<=x2;xx++)if(!valid[yy*grid.width+xx]){cellValid=false;break;}}if(cellValid)indices.push(a,b,c,b,d,c);}lods.push(new Uint16Array(indices));}
-  renderedCells=lods[0].length/6;
+  const {p,c,lods,renderedCells}=buildTerrainMesh({values,valid,width:grid.width,height:grid.height,bounds,min,max,observedMin,mode:this.mode,elevationScale:this.elevationScale,hillshade,azimuth,altitude});
   if(this.terrain)for(const k of ['p','c','uv','i'])if(this.terrain[k])this.gl.deleteBuffer(this.terrain[k]);for(const level of this.terrain?.lods??[])this.gl.deleteBuffer(level.buffer);
-  this.terrain=this.upload({p:new Float32Array(p),c:new Float32Array(c),lods});this.terrainMetadata={mode:this.mode,width:grid.width,height:grid.height,bounds:[...bounds],min,max,renderedCells,validVertices:valid?valid.filter(Boolean).length:values.length,hillshade,lodLevels:lods.map((level,index)=>({step:[1,2,4,8][index],triangles:level.length/3}))};this.render();return this.terrainMetadata;
+  this.terrain=this.upload({p,c,lods});this.terrainMetadata={mode:this.mode,width:grid.width,height:grid.height,bounds:[...bounds],min,max,renderedCells,validVertices:valid?valid.filter(Boolean).length:values.length,hillshade,lodLevels:lods.map((level,index)=>({step:[1,2,4,8][index],triangles:level.length/3}))};this.render();return this.terrainMetadata;
  }
  async loadCOGDEM(options={}){
   const url=options.url,band=options.band??0,maxSize=options.maxSize??256;

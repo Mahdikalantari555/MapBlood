@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LOCALES, localeStrings, formatNumber, applyLocale, pointsFromGeoJSON,
-  parseCSV, csvToGeoJSON, clusterPoints, heatmapIntensity, heatColor,
+  parseCSV, csvToGeoJSON, clusterPoints, heatmapIntensity, heatColor, heatRamp,
   haversine, pathLength, polygonArea, formatDistance, formatArea,
   DrawSession, spectralProfileFromLayers, spectralChartSVG,
   lonLatToTile, tilePackPlan, downloadTilePack, offlineTileProvider,
@@ -10,7 +10,8 @@ import {
 } from '../demo/extras.js';
 import { createMapBloodComponent as createReact } from '../demo/react.js';
 import { createMapBloodComponent as createVue } from '../demo/vue.js';
-import { MapBlood } from '../demo/mapblood.js';
+import { MapBlood, loadCore } from '../demo/mapblood.js';
+import { readFileSync } from 'node:fs';
 
 const fc = coords => ({
   type: 'FeatureCollection',
@@ -331,4 +332,49 @@ test('capillaryPageHTML emits a standalone page with the manifest embedded', asy
   assert.match(html, /"variable":"CWC"/);
   assert.doesNotMatch(html, /Cube <x>/);
   assert.throws(() => capillaryPageHTML(null), TypeError);
+});
+
+test('cluster/heatmap Blood-core path matches JS fallback', async () => {
+  const core = await loadCore(readFileSync(new URL('../demo/core.wasm', import.meta.url)));
+  const points = [];
+  for (let i = 0; i < 500; i++)
+    points.push({ lon: 44 + (i * 37 % 100) / 10, lat: 29 + (i * 53 % 60) / 10,
+      properties: { w: 1 + (i % 5) } });
+  const batchProject = pairs => {
+    for (let i = 0; i < pairs.length; i += 2) {
+      const [x, y] = project(pairs[i], pairs[i + 1]);
+      pairs[i] = x; pairs[i + 1] = y;
+    }
+    return pairs;
+  };
+  const sig = cs => cs.map(c => [c.isCluster, c.count, c.lon.toFixed(9), c.lat.toFixed(9),
+    c.x.toFixed(6), c.y.toFixed(6)].join(',')).sort().join('|');
+  assert.equal(
+    sig(clusterPoints(points, project, { radius: 60, core, batchProject })),
+    sig(clusterPoints(points, project, { radius: 60 })));
+  // Older core without batch exports: JS fallback, same result.
+  assert.equal(
+    sig(clusterPoints(points, project, { radius: 60, core: {}, batchProject })),
+    sig(clusterPoints(points, project, { radius: 60 })));
+  const opts = { width: 200, height: 150, radius: 12, weight: 'w' };
+  const js = heatmapIntensity(points, project, opts);
+  const wasm = heatmapIntensity(points, project, { ...opts, core, batchProject });
+  assert.ok(Math.abs(js.max - wasm.max) < 1e-5);
+  let diff = 0;
+  for (let i = 0; i < js.data.length; i++) diff = Math.max(diff, Math.abs(js.data[i] - wasm.data[i]));
+  assert.ok(diff < 1e-5, `heat diff ${diff}`);
+});
+
+test('heatRamp LUT matches heatColor within quantization', () => {
+  const grid = new Float32Array([0, 0.5, 1, 2, 3]);
+  const image = heatRamp(grid, 3, 0.75);
+  assert.equal(image.length, 20);
+  assert.equal(image[3], 0);
+  for (let i = 1; i < grid.length; i++) {
+    const [r, g, b, a] = heatColor(grid[i] / 3);
+    const expected = [r, g, b, Math.round(a * 0.75)];
+    for (let k = 0; k < 4; k++)
+      assert.ok(Math.abs(image[i * 4 + k] - expected[k]) <= 2, `cell ${i} channel ${k}`);
+  }
+  assert.deepEqual([...heatRamp(grid, 0)], new Array(20).fill(0));
 });
