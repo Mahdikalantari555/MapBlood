@@ -870,7 +870,14 @@ export class MapBlood {
     }
   }
 
-  // Uses a second canvas to preserve the existing 2D WebGL context.\n  async createGlobe(canvas, options = {}) {\n    if (this.destroyed) throw new Error('map has been destroyed');\n    const { GlobeView } = await import('./globe.js');\n    return new GlobeView(canvas, options);\n  }\n\n  destroy() {
+  // Uses a second canvas to preserve the existing 2D WebGL context.
+  async createGlobe(canvas, options = {}) {
+    if (this.destroyed) throw new Error('map has been destroyed');
+    const { GlobeView } = await import('./globe.js');
+    return new GlobeView(canvas, options);
+  }
+
+  destroy() {
     this.destroyed = true;
     if (this.raf != null) cancelAnimationFrame(this.raf);
     this.abortController?.abort();
