@@ -7,6 +7,8 @@ export interface MapBloodOptions {
   center?: [number, number]; zoom?: number; minZoom?: number; maxZoom?: number;
   tileUrl?: string; attribution?: string; maxTiles?: number; tileFadeDuration?: number;
   syncUrl?: boolean; urlStateKey?: string;
+  locale?: string; dir?: 'ltr' | 'rtl'; ariaLabel?: string; tabIndex?: number;
+  onFrame?: () => void;
   onTileError?: (error: {z:number;x:number;y:number;url:string}) => void;
   onClickFeature?: (feature: GeoJSONFeature, x: number, y: number) => void;
 }
@@ -43,6 +45,7 @@ export interface COGRGBLayerHandle extends RasterLayerHandle {
   inspect(lon:number,lat:number): {id:string;lon:number;lat:number;bands:number[];values:number[];
     maskValue:number|null;date:string|null} | null;
   setMaskEnabled(enabled:boolean): Promise<boolean>;
+  spectralProfile(lon:number,lat:number): {id:string;lon:number;lat:number;date:string|null;points:Array<{band:number;value:number}>} | null;
 }
 export interface CapillaryCubeManifest {
   variable: string; units?: string; band?: number; valueRange?: [number, number];
@@ -69,8 +72,8 @@ export interface RasterLayerHandle {
 }
 export interface RasterSeriesHandle extends RasterLayerHandle { dates: string[]; readonly date: string; setDate(date: string): string; }
 export interface RasterCompareHandle { before: RasterLayerHandle; after: RasterLayerHandle; setPosition(position: number): number; remove(): void; }
-export interface COGOptions { url: string; band?: number; maskBand?: number; maskValues?: number[]; valueRange?: [number,number]; maxSize?: number; opacity?: number; colors?: RasterLayerOptions['colors']; id?: string; date?: string; onError?: (error:Error)=>void; }
-export interface COGLayerHandle extends RasterLayerHandle { metadata: {width:number;height:number;previewWidth:number;previewHeight:number;band:number;valueRange:[number,number];bounds:number[];crs:string;maskBand:number|null;maskValues:number[]|null}; setMaskEnabled(enabled:boolean):Promise<boolean>; zonalStats(geometry: GeoJSONFeature | {type:'Polygon'|'MultiPolygon';coordinates:number[][][] | number[][][][]}): {count:number;min:number|null;max:number|null;mean:number|null;standardDeviation:number|null;band:number;approximate:true}; }
+export interface COGOptions { url: string; band?: number; profileBands?: number[]; maskBand?: number; maskValues?: number[]; valueRange?: [number,number]; maxSize?: number; opacity?: number; colors?: RasterLayerOptions['colors']; id?: string; date?: string; onError?: (error:Error)=>void; }
+export interface COGLayerHandle extends RasterLayerHandle { metadata: {width:number;height:number;previewWidth:number;previewHeight:number;band:number;valueRange:[number,number];bounds:number[];crs:string;maskBand:number|null;maskValues:number[]|null}; setMaskEnabled(enabled:boolean):Promise<boolean>; spectralProfile(lon:number,lat:number): {id:string;lon:number;lat:number;date:string|null;points:Array<{band:number;value:number}>} | null; zonalStats(geometry: GeoJSONFeature | {type:'Polygon'|'MultiPolygon';coordinates:number[][][] | number[][][][]}): {count:number;min:number|null;max:number|null;mean:number|null;standardDeviation:number|null;band:number;approximate:true}; }
 export interface COGSeriesHandle { id:string; dates:string[]; readonly date:string; setDate(date:string):Promise<string>; setOpacity(value:number):void; setMaskEnabled(enabled:boolean):Promise<boolean>; inspect(lon:number,lat:number):ReturnType<COGLayerHandle['inspect']>; remove():void; }
 export interface COGCompareHandle { before:COGLayerHandle; after:COGLayerHandle; setPosition(position:number):number; remove():void; }
 export interface STACSearchQuery { collections?: string[]; ids?: string[]; bbox?: number[]; datetime?: string; intersects?: Record<string, unknown>; limit?: number; [key:string]: unknown; }
@@ -94,6 +97,10 @@ export declare class MapBlood {
   setTileUrl(url: string, attribution?: string): void;
   setPMTiles(url: string, options?: {attribution?:string}): Promise<{metadata:Record<string,unknown>;archive:unknown}>;
   setWMS(options: WMSOptions): this;
+  setTileProvider(provider: (z:number,x:number,y:number) => Promise<Blob>, attribution?: string): this;
+  locale: string; dir: 'ltr' | 'rtl'; onFrame: (() => void) | null;
+  lonLatToScreen(lon:number,lat:number): [number,number];
+  screenToLonLat(x:number,y:number): [number,number];
   setWMTS(options: WMTSOptions): this;
   restoreUrlState(): boolean;
   exportImage(options?: {type?:'image/png'|'image/jpeg'|'image/webp';quality?:number}): Promise<Blob>;
@@ -112,6 +119,6 @@ export declare class MapBlood {
   addRasterLayer(options: RasterLayerOptions): RasterLayerHandle;
   addRasterSeries(options: Omit<RasterLayerOptions, 'url'> & {frames: Array<{date:string;url:string}>}): RasterSeriesHandle;
   addRasterCompare(options: Omit<RasterLayerOptions, 'url'> & {position?:number;before:{url:string;id?:string};after:{url:string;id?:string}}): RasterCompareHandle;
-  on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
+  on(type: "move" | "zoom" | "tileerror" | "click", callback: (detail: any) => void): () => void;
   destroy(): void;
 }
