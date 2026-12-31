@@ -66,7 +66,7 @@ test('exportImage validates MIME type and returns a Blob', async () => {
   const blob = await map.exportImage();
   assert.equal(blob.type, 'image/png');
   assert.equal(await blob.text(), 'map');
-  await assert.rejects(map.exportImage({ type: 'image/svg+xml' }), /unsupported export/);
+  assert.throws(() => map.exportImage({ type: 'image/svg+xml' }), /unsupported export/);
 });
 
 test('destroy releases raster and tile textures', () => {

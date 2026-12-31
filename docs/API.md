@@ -127,14 +127,16 @@ MapBlood does not impose marker visuals. HTML markers are ordinary DOM elements 
 
 ## Direct Cloud Optimized GeoTIFF (COG)
 
-`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support includes EPSG:4326, EPSG:3857 and WGS84 UTM zones (EPSG:32601–32660 / 32701–32760). Other projected CRSs must be reprojected before loading. Reproject other CRSs before loading. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
+`addCOGLayer` uses the optional `geotiff` package and HTTP range requests. The first image is read at a bounded preview size (default maximum dimension 2048) to control browser memory; the source file is not downloaded in full when the server supports byte ranges. Current support includes EPSG:4326, EPSG:3857 and WGS84 UTM zones (EPSG:32601–32660 / 32701–32760). Other projected CRSs must be reprojected before loading. Reproject other CRSs before loading. An optional `maskBand` and `maskValues` apply a categorical validity mask (default clear SCL classes: 2, 4, 5, 6, 7); `setMaskEnabled()` toggles that mask without rereading the COG. Band values are sampled from the preview-resolution raster; the returned handle's `inspect` reports source band values rather than the 8-bit display encoding. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels. `zonalStats` computes approximate polygon statistics from that same preview grid (outer ring and holes supported), not from full native-resolution pixels.
 
 ```js
 const cwc = await map.addCOGLayer({
   id: 'cwc', url: 'https://example.org/cwc-cog.tif',
-  band: 0, valueRange: [0, 1.5], maxSize: 2048, opacity: 0.85
+  band: 0, maskBand: 1, maskValues: [2,4,5,6,7], valueRange: [0, 1.5], maxSize: 2048, opacity: 0.85
 });
 console.log(cwc.metadata, cwc.inspect(48.28, 31.03));
+await cwc.setMaskEnabled(false);
+await cwc.setMaskEnabled(true);
 const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });
 // { count, min, max, mean, standardDeviation, band, approximate: true }
 const stats = cwc.zonalStats({ type: 'Polygon', coordinates: [[[48.2,31.1],[48.3,31.1],[48.3,31.0],[48.2,31.0],[48.2,31.1]]] });

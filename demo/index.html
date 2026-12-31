@@ -41,11 +41,12 @@
 <section class="tools" aria-label="Earth observation tools">
   <details open><summary>Cloud Optimized GeoTIFF</summary>
     <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
-    <div class="pair"><label>Band (0-based)<input id="cogBand" type="number" min="0" value="0"></label><label>Opacity<input id="cogOpacity" type="number" min="0" max="1" step="0.1" value="0.85"></label></div>
+    <div class="pair"><label>Band (0-based)<input id="cogBand" type="number" min="0" value="0"></label><label>Mask band (SCL)<input id="cogMaskBand" type="number" min="0" placeholder="optional"></label></div>
+    <label>Opacity<input id="cogOpacity" type="number" min="0" max="1" step="0.1" value="0.85"></label>
     <div class="pair"><label>Min (optional)<input id="cogMin" type="number" step="any" placeholder="auto"></label><label>Max (optional)<input id="cogMax" type="number" step="any" placeholder="auto"></label></div>
     <button id="loadCog">Load COG</button>
     <label>Uncertainty COG URL<input id="uncertaintyUrl" type="url" placeholder="https://…/uncertainty.tif"></label>
-    <button id="loadUncertainty">Load uncertainty overlay</button><small>Uses HTTP range requests. Supports geographic, Web Mercator and WGS84 UTM grids.</small>
+    <button id="loadUncertainty">Load uncertainty overlay</button><button id="toggleCloudMask">Toggle cloud mask</button><small>Uses HTTP range requests. Supports geographic, Web Mercator and WGS84 UTM grids.</small>
   </details>
   <details><summary>Temporal COG series</summary>
     <label>One date and COG URL per line<textarea id="seriesFrames" rows="3" placeholder="2026-05-01,https://…/may.tif&#10;2026-06-01,https://…/june.tif"></textarea></label>
@@ -113,15 +114,21 @@ document.getElementById('export').onclick = async () => {
   try { const blob = await map.exportImage(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='mapblood-view.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); say('Map canvas exported'); }
   catch (e) { say(`Export failed: ${e.message}`); }
 };
-let activeSeries = null, activeCompare = null, activeCog = null, activeUncertainty = null;
+let activeSeries = null, activeCompare = null, activeCog = null, activeUncertainty = null, cloudMaskEnabled = true;
 document.getElementById('loadCog').onclick = async () => {
   try {
     const valueMin=document.getElementById('cogMin').value, valueMax=document.getElementById('cogMax').value;
     const valueRange=valueMin!==''&&valueMax!==''?[Number(valueMin),Number(valueMax)]:undefined;
     if(activeCog) activeCog.remove();
-    activeCog=await map.addCOGLayer({url:document.getElementById('cogUrl').value,band:Number(document.getElementById('cogBand').value),opacity:Number(document.getElementById('cogOpacity').value),valueRange});
+    const maskText=document.getElementById('cogMaskBand').value;
+    activeCog=await map.addCOGLayer({url:document.getElementById('cogUrl').value,band:Number(document.getElementById('cogBand').value),maskBand:maskText===''?undefined:Number(maskText),opacity:Number(document.getElementById('cogOpacity').value),valueRange});
+    cloudMaskEnabled=true;
     say(`COG loaded · ${activeCog.metadata.width}×${activeCog.metadata.height} · ${activeCog.metadata.crs}`);
   } catch(e) { say(`COG error: ${e.message}`); }
+};
+document.getElementById('toggleCloudMask').onclick = async () => {
+  try { if(!activeCog)throw new Error('Load a COG with an SCL mask band first');cloudMaskEnabled=!cloudMaskEnabled;await activeCog.setMaskEnabled(cloudMaskEnabled);say(`Cloud/SCL mask ${cloudMaskEnabled?'enabled':'disabled'}`); }
+  catch(e) { say(`Mask error: ${e.message}`); }
 };
 document.getElementById('loadUncertainty').onclick = async () => {
   try {
