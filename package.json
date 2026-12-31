@@ -1,7 +1,7 @@
 {
   "name": "mapblood",
-  "version": "0.2.0",
-  "description": "A lightweight WebGL map engine for Earth observation",
+  "version": "0.3.0",
+  "description": "A lightweight Earth-observation WebGL map engine with COG, PMTiles and STAC support",
   "type": "module",
   "main": "./demo/mapblood.js",
   "module": "./demo/mapblood.js",
@@ -18,15 +18,20 @@
     "index.d.ts",
     "README.md",
     "LICENSE",
-    "docs/API.md"
+    "docs/API.md",
+    "FEATURES.md"
   ],
   "scripts": {
-    "test": "node test/core.test.mjs",
+    "test": "node test/core.test.mjs && node --test test/api.test.mjs",
     "check:size": "node scripts/check-size.mjs",
-    "check": "node --check demo/mapblood.js && npm test && npm run check:size"
+    "check": "node --check demo/mapblood.js && node scripts/check-demo.mjs && npm test && npm run check:size"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "geotiff": "^2.1.3",
+    "pmtiles": "^4.3.0"
   },
   "license": "MIT"
 }

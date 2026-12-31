@@ -63,7 +63,11 @@ export class MapBlood {
     this.zoom = opts.zoom ?? 10;
     if (!Array.isArray(this.center) || this.center.length !== 2 || !this.center.every(Number.isFinite) || !Number.isFinite(this.zoom))
       throw new TypeError('center and zoom must contain finite numbers');
+    this.initialCenter = [...this.center]; this.initialZoom = this.zoom;
     this.tileUrl = opts.tileUrl || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    this.syncUrl = opts.syncUrl === true;
+    this.urlStateKey = opts.urlStateKey || 'mapblood';
+    this._urlWritePending = false;
     this.attribution = opts.attribution || '© OpenStreetMap contributors';
     this.tiles = new Map();       // key -> {tex, ready}
     this.features = [];           // GeoJSON features
@@ -85,6 +89,10 @@ export class MapBlood {
     this.resize();
     this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
     this.resizeObserver?.observe(canvas);
+    this._contextLost = event => { event.preventDefault(); this.contextLost = true; if (this.raf != null) cancelAnimationFrame(this.raf); this.raf = null; };
+    this._contextRestored = () => { this.contextLost = false; this.progTex = program(this.gl, FS_TEX); this.progCol = program(this.gl, FS_COL); this.progRaster = program(this.gl, FS_RASTER); this.vbo = this.gl.createBuffer(); for (const t of this.tiles.values()) { t.ready = false; t.tex = null; t.cancelled = false; if (t.image) t.image.src = t.image.src; } for (const r of this.rasters.values()) { r.texture = null; if (r.image) r.image.src = r.image.src; } this.dirty = true; this.schedule(); };
+    canvas.addEventListener('webglcontextlost', this._contextLost);
+    canvas.addEventListener('webglcontextrestored', this._contextRestored);
   }
 
   resize() {
@@ -96,7 +104,205 @@ export class MapBlood {
   }
 
   schedule() {
-    if (this.raf == null) this.raf = requestAnimationFrame(() => { this.raf = null; this.frame(); });
+    if (this.destroyed || this.contextLost || this.raf != null) return;
+    this.raf = requestAnimationFrame(() => { this.raf = null; if (!this.destroyed && !this.contextLost) this.frame(); });
+  }
+
+  writeUrlState() {
+    if (!this.syncUrl || this._urlWritePending || typeof history === 'undefined') return;
+    this._urlWritePending = true;
+    queueMicrotask(() => {
+      this._urlWritePending = false;
+      if (this.destroyed) return;
+      const url = new URL(location.href);
+      url.searchParams.set(this.urlStateKey, [...this.center.map(v => v.toFixed(6)), this.zoom.toFixed(3)].join(','));
+      history.replaceState(history.state, '', url);
+    });
+  }
+
+  restoreUrlState() {
+    if (!this.syncUrl || typeof location === 'undefined') return false;
+    const raw = new URL(location.href).searchParams.get(this.urlStateKey);
+    if (!raw) return false;
+    const values = raw.split(',').map(Number);
+    if (values.length !== 3 || !values.every(Number.isFinite) || values[1] < -85.05112878 || values[1] > 85.05112878)
+      return false;
+    this.setView([values[0], values[1]], values[2]);
+    return true;
+  }
+
+  exportImage(options = {}) {
+    const { type = 'image/png', quality } = options;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) throw new TypeError('unsupported export image type');
+    if (this.destroyed) throw new Error('map has been destroyed');
+    this.frame();
+    return new Promise((resolve, reject) => this.canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('map image export failed')), type, quality));
+  }
+
+  async addCOGLayer(options = {}) {
+    const { url, band = 0, valueRange, maxSize = 2048, opacity = 1, colors, id, onError } = options;
+    if (typeof url !== 'string' || !url) throw new TypeError('COG url is required');
+    if (!Number.isInteger(band) || band < 0) throw new TypeError('band must be a non-negative integer');
+    if (!Number.isInteger(maxSize) || maxSize < 64 || maxSize > 8192) throw new TypeError('maxSize must be between 64 and 8192');
+    const { fromUrl } = await import('geotiff');
+    const tiff = await fromUrl(url, { allowFullFile: false });
+    const image = await tiff.getImage();
+    const count = image.getSamplesPerPixel();
+    if (band >= count) throw new RangeError(`band ${band} is outside the ${count}-band image`);
+    const [minX, minY, maxX, maxY] = image.getBoundingBox();
+    const keys = image.getGeoKeys() || {};
+    let bounds;
+    if (keys.GeographicTypeGeoKey === 4326) bounds = [minX, minY, maxX, maxY];
+    else if (keys.ProjectedCSTypeGeoKey === 3857) {
+      const lon = x => x / 6378137 * 180 / Math.PI;
+      const lat = y => (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI;
+      bounds = [lon(minX), lat(minY), lon(maxX), lat(maxY)];
+    } else throw new Error('COG CRS must be EPSG:4326 or EPSG:3857; reproject the source first');
+    bounds[1] = Math.max(-85.05112878, bounds[1]); bounds[3] = Math.min(85.05112878, bounds[3]);
+    if (!(bounds[0] < bounds[2] && bounds[1] < bounds[3])) throw new Error('COG extent is outside Web Mercator');
+    const width = image.getWidth(), height = image.getHeight();
+    const scale = Math.min(1, maxSize / Math.max(width, height));
+    const outWidth = Math.max(1, Math.round(width * scale)), outHeight = Math.max(1, Math.round(height * scale));
+    const rasters = await image.readRasters({ samples: [band], width: outWidth, height: outHeight, interleave: true });
+    const values = rasters;
+    let lo = valueRange?.[0], hi = valueRange?.[1];
+    if (valueRange && (!Array.isArray(valueRange) || valueRange.length !== 2 || !valueRange.every(Number.isFinite) || lo >= hi))
+      throw new TypeError('valueRange must be [min, max]');
+    const noData = image.getGDALNoData?.();
+    if (lo === undefined || hi === undefined) {
+      lo = Infinity; hi = -Infinity;
+      for (const v of values) if (Number.isFinite(v) && (noData == null || v !== noData)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo === hi) throw new Error('COG band has no finite value range');
+    }
+    const pixels = new Uint8ClampedArray(outWidth * outHeight * 4);
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i], p = i * 4;
+      if (!Number.isFinite(v) || (noData != null && v === noData)) { pixels[p + 3] = 0; continue; }
+      pixels[p] = Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 255);
+      pixels[p + 1] = pixels[p]; pixels[p + 2] = pixels[p]; pixels[p + 3] = 255;
+    }
+    const canvas = document.createElement('canvas'); canvas.width = outWidth; canvas.height = outHeight;
+    canvas.getContext('2d').putImageData(new ImageData(pixels, outWidth, outHeight), 0, 0);
+    const blob = await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('COG preview encoding failed')), 'image/png'));
+    const objectUrl = URL.createObjectURL(blob);
+    let layer;
+    try { layer = this.addRasterLayer({ id, url: objectUrl, bounds, opacity, valueRange: [lo, hi], colors, onError }); }
+    catch (error) { URL.revokeObjectURL(objectUrl); throw error; }
+    const sample = (lon, lat) => {
+      if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
+      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
+      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
+      const v = values[y * outWidth + x];
+      if (!Number.isFinite(v) || (noData != null && v === noData)) return null;
+      return { id: layer.id, lon, lat, value: v, band, date: options.date || null };
+    };
+    const pointInRing = (x, y, ring) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i], b = ring[j];
+        if (((a[1] > y) !== (b[1] > y)) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+      }
+      return inside;
+    };
+    const zonalStats = geometry => {
+      const geom = geometry?.type === 'Feature' ? geometry.geometry : geometry;
+      if (!geom || !['Polygon','MultiPolygon'].includes(geom.type)) throw new TypeError('zonalStats expects a GeoJSON Polygon or MultiPolygon');
+      const polygons = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+      let min = Infinity, max = -Infinity, mean = 0, m2 = 0, count = 0;
+      for (const polygon of polygons) {
+        const outer = polygon[0];
+        if (!Array.isArray(outer) || outer.length < 4) continue;
+        const west = Math.min(...outer.map(p=>p[0])), east = Math.max(...outer.map(p=>p[0]));
+        const south = Math.min(...outer.map(p=>p[1])), north = Math.max(...outer.map(p=>p[1]));
+        const x0 = Math.max(0, Math.floor((west-bounds[0])/(bounds[2]-bounds[0])*outWidth));
+        const x1 = Math.min(outWidth-1, Math.ceil((east-bounds[0])/(bounds[2]-bounds[0])*outWidth));
+        const y0 = Math.max(0, Math.floor((bounds[3]-north)/(bounds[3]-bounds[1])*outHeight));
+        const y1 = Math.min(outHeight-1, Math.ceil((bounds[3]-south)/(bounds[3]-bounds[1])*outHeight));
+        for (let y=y0; y<=y1; y++) for (let x=x0; x<=x1; x++) {
+          const lon = bounds[0] + (x+0.5)/outWidth*(bounds[2]-bounds[0]);
+          const lat = bounds[3] - (y+0.5)/outHeight*(bounds[3]-bounds[1]);
+          if (!pointInRing(lon,lat,outer) || polygon.slice(1).some(hole=>pointInRing(lon,lat,hole))) continue;
+          const v = values[y*outWidth+x];
+          if (!Number.isFinite(v) || (noData != null && v === noData)) continue;
+          count++; min=Math.min(min,v); max=Math.max(max,v);
+          const delta=v-mean; mean+=delta/count; m2+=delta*(v-mean);
+        }
+      }
+      return count ? {count,min,max,mean,standardDeviation:Math.sqrt(m2/count),band,approximate:true,previewWidth:outWidth,previewHeight:outHeight} : {count:0,min:null,max:null,mean:null,standardDeviation:null,band,approximate:true};
+    };
+    const remove = layer.remove;
+    layer.inspect = sample;
+    layer.zonalStats = zonalStats;
+    layer.remove = () => { remove(); URL.revokeObjectURL(objectUrl); };
+    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, valueRange: [lo, hi], bounds, crs: keys.GeographicTypeGeoKey === 4326 ? 'EPSG:4326' : 'EPSG:3857' };
+    return layer;
+  }
+
+  async addCOGSeries(options = {}) {
+    const frames = options.frames;
+    if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))
+      throw new TypeError('frames must be a non-empty array of {date, url}');
+    const sorted = [...frames].sort((a,b) => a.date.localeCompare(b.date));
+    if (new Set(sorted.map(f => f.date)).size !== sorted.length) throw new Error('COG series dates must be unique');
+    const baseId = options.id || 'cog-series';
+    let current = await this.addCOGLayer({ ...options, ...sorted[0], id: `${baseId}-${sorted[0].date}` });
+    let date = sorted[0].date, revision = 0;
+    return {
+      id: baseId, dates: sorted.map(f => f.date), get date() { return date; },
+      setDate: async nextDate => {
+        const frame = sorted.find(f => f.date === nextDate);
+        if (!frame) throw new RangeError(`unknown COG series date: ${nextDate}`);
+        if (frame.date === date) return date;
+        const request = ++revision;
+        const next = await this.addCOGLayer({ ...options, ...frame, id: `${baseId}-${frame.date}` });
+        if (request !== revision) { next.remove(); return date; }
+        current.remove(); current = next; date = frame.date; return date;
+      },
+      setOpacity: value => current.setOpacity(value),
+      inspect: (lon, lat) => current.inspect(lon, lat),
+      remove: () => { revision++; current.remove(); }
+    };
+  }
+
+  async addCOGCompare(options = {}) {
+    const { before, after, position = 0.5, ...shared } = options;
+    if (!before?.url || !after?.url) throw new TypeError('before and after COG URLs are required');
+    if (!Number.isFinite(position) || position < 0 || position > 1) throw new TypeError('position must be between 0 and 1');
+    const left = await this.addCOGLayer({ ...shared, ...before, id: before.id || `${shared.id || 'cog-compare'}-before` });
+    let right;
+    try { right = await this.addCOGLayer({ ...shared, ...after, id: after.id || `${shared.id || 'cog-compare'}-after` }); }
+    catch (error) { left.remove(); throw error; }
+    const apply = value => {
+      if (!Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('position must be between 0 and 1');
+      this.rasters.get(left.id).clip = [0, value]; this.rasters.get(right.id).clip = [value, 1];
+      this.dirty = true; this.schedule(); return value;
+    };
+    apply(position);
+    return { before:left, after:right, setPosition:apply, remove:()=>{left.remove();right.remove();} };
+  }
+
+  async searchSTAC(endpoint, query = {}) {
+    if (typeof endpoint !== 'string' || !endpoint) throw new TypeError('STAC endpoint is required');
+    const url = new URL(endpoint);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('STAC endpoint must use HTTP(S)');
+    const response = await fetch(new URL('search', url.href.endsWith('/') ? url : url.href + '/'), {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/geo+json, application/json' },
+      body: JSON.stringify(query)
+    });
+    if (!response.ok) throw new Error(`STAC search failed: ${response.status} ${response.statusText}`);
+    const data = await response.json();
+    if (!Array.isArray(data.features)) throw new Error('STAC response has no features array');
+    return data.features;
+  }
+
+  async addSTACItem(item, options = {}) {
+    if (!item || typeof item !== 'object' || !item.assets) throw new TypeError('a STAC Item with assets is required');
+    const preferred = options.assetKey;
+    const candidates = preferred ? [item.assets[preferred]] : Object.values(item.assets).filter(a => a && (a.roles || []).some(r => r === 'data' || r === 'reflectance'));
+    const asset = candidates.find(a => a?.href && (/\\.tiff?(?:$|\\?)/i.test(a.href) || (a.type || '').includes('geotiff')));
+    if (!asset) throw new Error('STAC item has no GeoTIFF data asset; pass assetKey to select one');
+    if (!Array.isArray(item.bbox) || item.bbox.length !== 4) throw new Error('STAC item must provide a WGS84 bbox');
+    return this.addCOGLayer({ ...options, url: asset.href, bounds: item.bbox });
   }
 
   on(type, callback) {
@@ -113,7 +319,7 @@ export class MapBlood {
       throw new TypeError('center must be [longitude, latitude] and zoom must be finite');
     this.center = [Math.max(-180, Math.min(180, center[0])), Math.max(-85.05112878, Math.min(85.05112878, center[1]))];
     this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
-    this.dirty = true; this.schedule(); this.emit('move', { center: [...this.center], zoom: this.zoom });
+    this.dirty = true; this.schedule(); this.emit('move', { center: [...this.center], zoom: this.zoom }); this.writeUrlState();
     return this;
   }
 
@@ -124,7 +330,7 @@ export class MapBlood {
     this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
     const after = this.screenToLonLat(anchor[0], anchor[1]);
     this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
-    this.dirty = true; this.schedule(); this.emit('zoom', this.zoom); return this;
+    this.dirty = true; this.schedule(); this.emit('zoom', this.zoom); this.writeUrlState(); return this;
   }
 
   zoomIn() { return this.setZoom(this.zoom + 1); }
@@ -132,15 +338,43 @@ export class MapBlood {
   resetView() { return this.setView(this.initialCenter, this.initialZoom); }
 
   setTileUrl(url, attribution) {
-    this.tileUrl = url; if (attribution) this.attribution = attribution;
-    for (const layer of this.rasters.values()) { if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; } if (layer.texture) this.gl.deleteTexture(layer.texture); }
-    this.rasters.clear();
+    if (typeof url !== 'string' || !url.includes('{z}') || !url.includes('{x}') || !url.includes('{y}')) throw new TypeError('tile URL must contain {z}, {x}, and {y}');
+    this.tileUrl = url; this.tileProvider = null; if (attribution) this.attribution = attribution;
     for (const t of this.tiles.values()) {
       t.cancelled = true;
       if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
+      if (t.objectUrl) URL.revokeObjectURL(t.objectUrl);
       if (t.tex) this.gl.deleteTexture(t.tex);
     }
     this.tiles.clear(); this.dirty = true; this.schedule();
+  }
+
+  async setPMTiles(url, options = {}) {
+    if (typeof url !== 'string' || !url) throw new TypeError('PMTiles URL is required');
+    const { PMTiles } = await import('pmtiles');
+    const archive = new PMTiles(url);
+    const metadata = await archive.getMetadata();
+    const rawType = metadata.tileType ?? metadata.format ?? '';
+    const tileType = ({2:'png',3:'jpg',4:'webp'})[rawType] || String(rawType).toLowerCase();
+    if (tileType && !['png', 'jpg', 'jpeg', 'webp'].includes(tileType))
+      throw new Error(`PMTiles format ${tileType} is not a raster image archive`);
+    this.tileProvider = async (z, x, y) => {
+      const result = await archive.getZxy(z, x, y);
+      if (!result) throw new Error(`PMTiles tile missing: ${z}/${x}/${y}`);
+      const mime = tileType === 'jpg' || tileType === 'jpeg' ? 'image/jpeg' : tileType === 'webp' ? 'image/webp' : 'image/png';
+      return new Blob([result.data], { type: mime });
+    };
+    this.tileUrl = url;
+    if (options.attribution) this.attribution = options.attribution;
+    for (const [key, tile] of this.tiles) {
+      tile.cancelled = true;
+      if (tile.image) { tile.image.onload = null; tile.image.onerror = null; tile.image.src = ''; }
+      if (tile.objectUrl) URL.revokeObjectURL(tile.objectUrl);
+      if (tile.tex) this.gl.deleteTexture(tile.tex);
+      this.tiles.delete(key);
+    }
+    this.dirty = true; this.schedule();
+    return { metadata, archive };
   }
 
   addRasterLayer(options) {
@@ -263,6 +497,8 @@ export class MapBlood {
     if (this.raf != null) cancelAnimationFrame(this.raf);
     this.abortController?.abort();
     this.resizeObserver?.disconnect();
+    this.gl.canvas.removeEventListener('webglcontextlost', this._contextLost);
+    this.gl.canvas.removeEventListener('webglcontextrestored', this._contextRestored);
     for (const t of this.tiles.values()) {
       t.cancelled = true;
       if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
@@ -336,7 +572,7 @@ export class MapBlood {
       this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom + dz));
       const after = this.screenToLonLat(e.clientX - r.left, e.clientY - r.top);
       this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
-      this.dirty = true; this.schedule();
+      this.dirty = true; this.schedule(); this.writeUrlState();
     }, { passive: false, signal });
     addEventListener('resize', () => this.resize(), { signal });
     this.initialCenter = [...this.center]; this.initialZoom = this.zoom;
@@ -346,7 +582,7 @@ export class MapBlood {
     const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
     const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
     this.center = this.core.unproject(cx - dx / scale, cy - dy / scale, z);
-    this.dirty = true; this.schedule(); this.positionMarkers();
+    this.dirty = true; this.schedule(); this.positionMarkers(); this.writeUrlState();
   }
 
   handleClick(e) {
@@ -373,12 +609,11 @@ export class MapBlood {
       while (this.tiles.size > this.maxTiles && candidates.length) { const [oldKey, old] = candidates.shift(); this.gl.deleteTexture(old.tex); this.tiles.delete(oldKey); }
     }
     const img = new Image(); t.image = img;
-    const src = this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-    // WebGL textures need CORS for cross-origin tiles; same-origin
-    // tiles must not request it (servers without ACAO would fail).
-    if (/^https?:\/\//.test(src) && new URL(src).origin !== location.origin)
-      img.crossOrigin = 'anonymous';
+    const src = this.tileProvider ? null : this.tileUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    // WebGL textures need CORS for cross-origin tiles; same-origin tiles do not.
+    if (src && /^https?:\/\//.test(src) && new URL(src).origin !== location.origin) img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (t.objectUrl) { URL.revokeObjectURL(t.objectUrl); t.objectUrl = null; }
       if (t.cancelled || this.destroyed) return;
       const gl = this.gl;
       t.tex = gl.createTexture();
@@ -390,8 +625,14 @@ export class MapBlood {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       t.ready = true; t.loadedAt = performance.now(); t.lastUsed = t.loadedAt; this.dirty = true; this.schedule();
     };
-    img.onerror = () => { if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({ z, x, y, url: src }); this.emit('tileerror', { z, x, y, url: src }); };
-    img.src = src;
+    img.onerror = () => { if (t.objectUrl) { URL.revokeObjectURL(t.objectUrl); t.objectUrl = null; } if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({ z, x, y, url: src || this.tileUrl }); this.emit('tileerror', { z, x, y, url: src || this.tileUrl }); };
+    if (this.tileProvider) {
+      Promise.resolve(this.tileProvider(z, x, y)).then(blob => {
+        if (t.cancelled || this.destroyed) return;
+        if (!(blob instanceof Blob)) throw new TypeError('tile provider must return a Blob');
+        t.objectUrl = URL.createObjectURL(blob); img.src = t.objectUrl;
+      }).catch(error => { if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({z,x,y,url:this.tileUrl,error}); this.emit('tileerror',{z,x,y,url:this.tileUrl,error}); });
+    } else img.src = src;
     return t;
   }
 

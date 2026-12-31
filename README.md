@@ -2,7 +2,7 @@
 
 A lightweight WebGL map engine designed for Earth observation: satellite imagery, scientific rasters and temporal geospatial data.
 
-**Status: v0.2 foundations in development.** The repository includes a Blood → WebAssembly projection core and a dependency-free browser renderer with raster tiles, GeoJSON overlays, pointer/touch navigation, zoom controls, parent-tile fallback, tile fading and a small public API.
+**Status: v0.3 EO adapters in development.** The Blood → WebAssembly projection core and WebGL renderer now include raster basemaps, GeoJSON overlays, pre-rendered raster layers, direct COG previews via HTTP range requests, raster PMTiles, STAC search, date-indexed COG series, swipe comparison, pixel inspection, approximate zonal statistics, URL state and image export. The renderer core remains small; COG and PMTiles adapters are optional package dependencies.
 
 ## Why MapBlood
 
@@ -31,7 +31,8 @@ const map = new MapBlood(document.querySelector('canvas'), core, {
   center: [48.28, 31.03],
   zoom: 10,
   tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-  attribution: '© OpenStreetMap contributors'
+  attribution: '© OpenStreetMap contributors',
+  syncUrl: true
 });
 
 map.addLayer({
@@ -50,7 +51,11 @@ map.addLayer({
 - `addLayer(geojson)`, `addGeoJSON(geojson)`, `setGeoJSON(geojson)`.
 - `addMarker(element, [lon, lat])`: attach a themeable HTML marker; returns a removable handle.
 - `addRasterLayer(options)` / `addRasterSeries(options)`: display georeferenced scientific images, switch dates and inspect encoded pixel values.
-- `addRasterCompare(options)`: compare two raster images with a swipe split. These accept pre-rendered PNG/WebP inputs, not COG files.
+- `addRasterCompare(options)`: compare two pre-rendered raster images with a swipe split.
+- `addCOGLayer(options)` / `addCOGSeries(options)` / `addCOGCompare(options)`: read COG bands, switch dates and compare scenes.
+- `setPMTiles(url)`: use a raster PMTiles archive as the basemap.
+- `searchSTAC(endpoint, query)` / `addSTACItem(item)`: discover STAC scenes and load a GeoTIFF asset.
+- `exportImage()` / `restoreUrlState()`: export the canvas and restore a shareable view.
 - `on(event, callback)`: subscribe to `move`, `zoom`, and `tileerror`; returns an unsubscribe function.
 - `destroy()`: release WebGL textures, markers and resize observation.
 
@@ -75,7 +80,7 @@ Blood owns reusable projection and tile mathematics. JavaScript owns browser API
 
 ## Development
 
-Requirements: Node.js 20+ for tests and package scripts. Rebuilding the WASM core additionally requires the Blood 0.0.23 toolchain.
+Requirements: Node.js 20+ for tests and package scripts. Install the package dependencies with `npm install`. COG and PMTiles adapters use `geotiff` and `pmtiles`; the base renderer itself does not import them until those APIs are called. Rebuilding the WASM core additionally requires the Blood 0.0.23 toolchain.
 
 ```sh
 npm test
@@ -93,7 +98,7 @@ The GitHub Actions workflow runs syntax checks, core tests and the compressed-si
 
 ## Scope and honest limits
 
-The v0.2 foundations do not imply complete MapLibre parity. The renderer currently focuses on raster tiles and basic GeoJSON point/line/polygon display. Advanced polygon styling, vector tiles, labels, terrain, direct COG reading, PMTiles and EO temporal layers remain roadmap work. Benchmark claims must be reproduced from the current source before publication.
+The v0.3 adapters do not imply complete MapLibre parity. COG preview currently supports EPSG:4326/EPSG:3857 and bounded-resolution sampling; zonal statistics are approximate over that preview. PMTiles support is raster-only. Vector MVT decoding, advanced styling/labels, terrain, authenticated STAC asset refresh and a native Capillary cube adapter remain roadmap work. Benchmark claims must be reproduced from the current source before publication.
 
 ## Licence
 

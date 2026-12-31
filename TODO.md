@@ -63,3 +63,23 @@ A box is checked only when the item is implemented and verified.
 - Enforce the compressed bundle budget in CI.
 - Use free, keyless demo data only.
 - Publish only reproducible benchmark results.
+
+
+## 2026-12-31 — v0.3 EO integration follow-up
+
+Implemented in the current work:
+- [x] Direct COG loading through HTTP range-capable GeoTIFF reader (EPSG:4326/3857).
+- [x] COG band preview, value inspection, date series and before/after compare.
+- [x] Approximate polygon zonal statistics over the preview grid.
+- [x] Raster PMTiles basemap adapter.
+- [x] STAC Item search and GeoTIFF asset loading.
+- [x] URL view state, canvas export, geolocation and fullscreen demo controls.
+- [x] Regression coverage for tile-source switching and public API.
+
+Still open:
+- [ ] Verify COG range behaviour against multiple real public COGs and servers (including CORS/206 responses).
+- [ ] Browser integration tests for WebGL, touch, context-loss recovery and raster rendering.
+- [ ] Vector MVT decoding and styling; current PMTiles adapter intentionally rejects vector archives.
+- [ ] Capillary cube protocol adapter and uncertainty-layer conventions.
+- [ ] Full mobile/accessibility audit, clustering/heatmap and Persian/RTL controls.
+- [ ] Personal-site integration and live deployment (requires a separate review of that repository; do not publish the site without approval).

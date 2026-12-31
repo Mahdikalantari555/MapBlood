@@ -9,6 +9,8 @@
   #map{position:absolute;inset:0;width:100%;height:100%;display:block}
   .bar{position:absolute;top:12px;left:12px;display:flex;gap:8px;z-index:2;flex-wrap:wrap;max-width:calc(100% - 24px)}
   .nav{position:absolute;right:12px;top:12px;display:grid;gap:6px;z-index:2}
+  .tools{position:absolute;left:12px;top:62px;z-index:4;width:min(340px,calc(100% - 24px));max-height:calc(100% - 150px);overflow:auto;background:#171b22ed;color:#edf2f7;border:1px solid #39414d;border-radius:12px;padding:12px;display:grid;gap:9px;backdrop-filter:blur(12px)}
+  .tools details{border-top:1px solid #39414d;padding-top:8px}.tools summary{cursor:pointer;font-weight:650}.tools label{display:grid;gap:4px;font-size:11px;color:#b9c3cf}.tools input,.tools select{min-width:0;width:100%;box-sizing:border-box;background:#0f1319;color:#eee;border:1px solid #3b4654;border-radius:6px;padding:7px;font:inherit}.tools .pair{display:grid;grid-template-columns:1fr 1fr;gap:7px}.tools button{width:100%;margin-top:5px}.tools small{color:#9eabb9;line-height:1.4}.tools [type=range]{padding:0}.tool-status{font-size:11px;color:#a9e4c7;min-height:14px}
   .nav button{min-width:38px;padding:8px}
   .scale{position:absolute;left:12px;bottom:72px;z-index:2;color:#fff;font-size:11px;text-shadow:0 1px 3px #000}
   .status{position:absolute;right:12px;top:58px;z-index:2;color:#fff;background:#171b22cc;padding:6px 9px;border-radius:6px;font-size:11px}
@@ -35,7 +37,39 @@
 </div>
 <div class="badge"><b>MapBlood</b> v0.2 — Blood core in WebAssembly + WebGL<br>
 <span id="size"></span></div>
-<div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button></div>
+<div class="nav" aria-label="Map navigation"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view">⌂</button><button id="locate" aria-label="Locate me">◎</button><button id="fullscreen" aria-label="Fullscreen">⛶</button><button id="export" aria-label="Export map">↓</button></div>
+<section class="tools" aria-label="Earth observation tools">
+  <details open><summary>Cloud Optimized GeoTIFF</summary>
+    <label>COG URL<input id="cogUrl" type="url" placeholder="https://…/image.tif"></label>
+    <div class="pair"><label>Band (0-based)<input id="cogBand" type="number" min="0" value="0"></label><label>Opacity<input id="cogOpacity" type="number" min="0" max="1" step="0.1" value="0.85"></label></div>
+    <div class="pair"><label>Min (optional)<input id="cogMin" type="number" step="any" placeholder="auto"></label><label>Max (optional)<input id="cogMax" type="number" step="any" placeholder="auto"></label></div>
+    <button id="loadCog">Load COG</button><small>Uses HTTP range requests. EPSG:4326 and EPSG:3857 only.</small>
+  </details>
+  <details><summary>Temporal COG series</summary>
+    <label>One date and COG URL per line<textarea id="seriesFrames" rows="3" placeholder="2026-05-01,https://…/may.tif&#10;2026-06-01,https://…/june.tif"></textarea></label>
+    <button id="loadSeries">Load dates</button>
+    <label>Selected date<input id="seriesDate" type="range" min="0" max="0" value="0"></label><small id="seriesLabel">No time series loaded</small>
+  </details>
+  <details><summary>Before / after comparison</summary>
+    <label>Before image URL<input id="beforeUrl" type="url" placeholder="https://…/before.png"></label>
+    <label>After image URL<input id="afterUrl" type="url" placeholder="https://…/after.png"></label>
+    <label>Swipe position<input id="comparePosition" type="range" min="0" max="100" value="50"></label>
+    <button id="loadCompare">Load comparison</button>
+  </details>
+  <details><summary>PMTiles raster archive</summary>
+    <label>Archive URL<input id="pmtilesUrl" type="url" placeholder="https://…/imagery.pmtiles"></label>
+    <button id="loadPmtiles">Use PMTiles basemap</button><small>Raster PNG/JPEG/WebP archives with HTTP range and CORS support.</small>
+  </details>
+  <details><summary>STAC discovery</summary>
+    <label>STAC API endpoint<input id="stacEndpoint" type="url" value="https://earth-search.aws.element84.com/v1"></label>
+    <label>Date interval<input id="stacDate" type="text" value="2024-06-01/2024-06-30"></label>
+    <button id="searchStac">Search current map area</button>
+    <label>Scene<select id="stacItems"><option value="">No scenes loaded</option></select></label>
+    <label>GeoTIFF asset key<input id="stacAsset" type="text" value="visual"></label>
+    <button id="loadStac">Load selected scene</button>
+  </details>
+  <div id="toolStatus" class="tool-status" role="status"></div>
+</section>
 <div class="scale" id="scale"></div><div class="status" id="status" role="status">Loading map…</div>
 <div class="attr" id="attr"></div>
 <div id="popup"></div>
@@ -47,7 +81,7 @@ import { loadCore, MapBlood } from './mapblood.js';
 const core = await loadCore('./core.wasm');
 const popup = document.getElementById('popup');
 const map = new MapBlood(document.getElementById('map'), core, {
-  center: [48.28, 31.03], zoom: 11,   // Khuzestan, sugarcane country
+  center: [48.28, 31.03], zoom: 11, syncUrl: true,   // Khuzestan, sugarcane country
   tileUrl: new URLSearchParams(location.search).has('local')
     ? './tiles-local/{z}/{x}/{y}.jpg'
     : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -61,6 +95,73 @@ const map = new MapBlood(document.getElementById('map'), core, {
   },
 });
 document.getElementById('attr').textContent = map.attribution;
+map.restoreUrlState();
+const toolStatus = document.getElementById('toolStatus');
+const say = message => { toolStatus.textContent = message; };
+document.getElementById('locate').onclick = () => {
+  if (!navigator.geolocation) return say('Geolocation is unavailable in this browser');
+  navigator.geolocation.getCurrentPosition(p => map.setView([p.coords.longitude,p.coords.latitude], Math.max(map.zoom,14)),
+    e => say(`Location unavailable: ${e.message}`), { enableHighAccuracy:true, timeout:10000 });
+};
+document.getElementById('fullscreen').onclick = async () => {
+  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); else await document.exitFullscreen(); }
+  catch (e) { say(`Fullscreen unavailable: ${e.message}`); }
+};
+document.getElementById('export').onclick = async () => {
+  try { const blob = await map.exportImage(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='mapblood-view.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); say('Map canvas exported'); }
+  catch (e) { say(`Export failed: ${e.message}`); }
+};
+let activeSeries = null, activeCompare = null, activeCog = null;
+document.getElementById('loadCog').onclick = async () => {
+  try {
+    const valueMin=document.getElementById('cogMin').value, valueMax=document.getElementById('cogMax').value;
+    const valueRange=valueMin!==''&&valueMax!==''?[Number(valueMin),Number(valueMax)]:undefined;
+    if(activeCog) activeCog.remove();
+    activeCog=await map.addCOGLayer({url:document.getElementById('cogUrl').value,band:Number(document.getElementById('cogBand').value),opacity:Number(document.getElementById('cogOpacity').value),valueRange});
+    say(`COG loaded · ${activeCog.metadata.width}×${activeCog.metadata.height} · ${activeCog.metadata.crs}`);
+  } catch(e) { say(`COG error: ${e.message}`); }
+};
+document.getElementById('loadSeries').onclick = async () => {
+  try {
+    const frames=document.getElementById('seriesFrames').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map(line=>{const i=line.indexOf(',');if(i<1)throw new Error('Each line must be date,url');return {date:line.slice(0,i).trim(),url:line.slice(i+1).trim()};});
+    if(activeSeries) activeSeries.remove();
+    activeSeries=await map.addCOGSeries({id:'demo-temporal-series',frames});
+    const slider=document.getElementById('seriesDate');slider.min=0;slider.max=activeSeries.dates.length-1;slider.value=0;
+    document.getElementById('seriesLabel').textContent=activeSeries.dates[0];say(`Loaded ${frames.length} dates`);
+  } catch(e) { say(`Series error: ${e.message}`); }
+};
+document.getElementById('seriesDate').oninput = e => {
+  if(!activeSeries)return; const date=activeSeries.dates[Number(e.target.value)];
+  try { await activeSeries.setDate(date);document.getElementById('seriesLabel').textContent=date; } catch(err) { say(err.message); }
+};
+document.getElementById('loadCompare').onclick = () => {
+  try {
+    if(activeCompare) activeCompare.remove();
+    activeCompare=map.addRasterCompare({id:'demo-compare',bounds:[48.1,30.8,48.5,31.2],before:{url:document.getElementById('beforeUrl').value},after:{url:document.getElementById('afterUrl').value},position:Number(document.getElementById('comparePosition').value)/100});
+    say('Before/after comparison loaded');
+  } catch(e) { say(`Comparison error: ${e.message}`); }
+};
+document.getElementById('comparePosition').oninput = e => { if(activeCompare)activeCompare.setPosition(Number(e.target.value)/100); };
+document.getElementById('loadPmtiles').onclick = async () => {
+  try { const result=await map.setPMTiles(document.getElementById('pmtilesUrl').value,{attribution:'PMTiles archive'});say(`PMTiles ready · ${result.metadata.name||'raster archive'}`); }
+  catch(e) { say(`PMTiles error: ${e.message}`); }
+};
+let stacResults=[];
+document.getElementById('searchStac').onclick = async () => {
+  try {
+    const a=map.screenToLonLat(0,map.h), b=map.screenToLonLat(map.w,map.h), c=map.screenToLonLat(map.w,0), d=map.screenToLonLat(0,0);
+    const bbox=[Math.min(a[0],b[0],c[0],d[0]),Math.min(a[1],b[1],c[1],d[1]),Math.max(a[0],b[0],c[0],d[0]),Math.max(a[1],b[1],c[1],d[1])];
+    stacResults=await map.searchSTAC(document.getElementById('stacEndpoint').value,{bbox,datetime:document.getElementById('stacDate').value,limit:20});
+    const select=document.getElementById('stacItems');select.replaceChildren();
+    stacResults.forEach((item,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=`${item.id} · ${item.properties?.datetime||'undated'}`;select.append(o);});
+    say(`Found ${stacResults.length} STAC scenes`);
+  } catch(e) { say(`STAC error: ${e.message}`); }
+};
+document.getElementById('loadStac').onclick = async () => {
+  try { const item=stacResults[Number(document.getElementById('stacItems').value)];if(!item)throw new Error('Select a scene first');if(activeCog)activeCog.remove();activeCog=await map.addSTACItem(item,{assetKey:document.getElementById('stacAsset').value});say(`Loaded STAC scene ${item.id}`); }
+  catch(e) { say(`STAC asset error: ${e.message}`); }
+};
+
 document.getElementById('zoomIn').onclick = () => map.zoomIn();
 document.getElementById('zoomOut').onclick = () => map.zoomOut();
 document.getElementById('reset').onclick = () => map.resetView();
