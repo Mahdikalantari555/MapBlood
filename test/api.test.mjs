@@ -274,3 +274,33 @@ test('globe texture adapter validates its URL before image loading', async () =>
   const globe = Object.create(GlobeView.prototype);
   await assert.rejects(() => globe.loadTexture(''), /URL is required/);
 });
+
+test('Capillary terrain adapter validates and forwards the versioned hand-off', async () => {
+  const view = Object.create(GlobeView.prototype);
+  let received;
+  view.loadCOGDEM = async options => {
+    received = options;
+    return { bounds:[0,0,1,1], sourceWidth:101, sourceHeight:101, min:5, max:25, renderedCells:100, validVertices:121, hillshade:true };
+  };
+  const manifest = {
+    type:'CapillaryTerrain', schemaVersion:'1.0.0',
+    asset:{ href:'dem.tif', mediaType:'image/tiff; application=geotiff; profile=cloud-optimized', role:'elevation' },
+    grid:{ crs:'EPSG:4326', bounds:[0,0,1,1] },
+    elevation:{ units:'m', verticalDatum:'EGM96', nodata:-9999, scale:0.1, offset:5 },
+    provenance:{ producer:'Capillary', operation:'terrain-export' }
+  };
+  const result = await view.loadCapillaryTerrain(manifest,{baseUrl:'https://example.org/cube/manifest.json',maxSize:128});
+  assert.equal(received.url,'https://example.org/cube/dem.tif');
+  assert.equal(received.scale,0.1); assert.equal(received.offset,5);
+  assert.equal(received.nodata,-9999); assert.equal(received.verticalDatum,'EGM96');
+  assert.equal(received.maxSize,128); assert.equal(result.schemaVersion,'1.0.0');
+  assert.equal(result.provenance.producer,'Capillary');
+});
+
+test('Capillary terrain adapter rejects missing vertical semantics and CRS', async () => {
+  const view = Object.create(GlobeView.prototype);
+  const manifest = {type:'CapillaryTerrain',schemaVersion:'1.0.0',asset:{href:'https://e.org/dem.tif',mediaType:'image/tiff',role:'elevation'},grid:{crs:'EPSG:3857',bounds:[0,0,1,1]},elevation:{units:'m'},provenance:{producer:'Capillary',operation:'terrain-export'}};
+  await assert.rejects(() => view.loadCapillaryTerrain(manifest), /EPSG:4326 bounds/);
+  manifest.grid.crs='EPSG:4326';
+  await assert.rejects(() => view.loadCapillaryTerrain(manifest), /units and vertical datum/);
+});
