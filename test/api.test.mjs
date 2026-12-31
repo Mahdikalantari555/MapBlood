@@ -214,3 +214,4 @@ test('addCOGRGB and addCapillaryCube validate before loading adapters', async ()
   await assert.rejects(() => map.addCOGRGB({ bands: [0, 1, 2] }), /url is required/);
   await assert.rejects(() => map.addCapillaryCube({ variable: 'cwc', frames: [] }), /frames/);
 });
+\n\ntest('3D globe is exposed as an optional lazy-loaded API', () => {\n  assert.equal(typeof MapBlood.prototype.createGlobe, 'function');\n});\n
