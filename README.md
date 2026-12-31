@@ -56,6 +56,7 @@ map.addLayer({
 - `addCOGLayer(options)` / `addCOGSeries(options)` / `addCOGCompare(options)`: read COG bands, switch dates and compare scenes.
 - `addCOGRGB(options)`: three-band RGB composite from one COG, per-band display ranges and gamma.
 - `addCapillaryCube(manifest)`: CapillaryCube manifest (variable, date-indexed COG frames, optional SCL mask + uncertainty COG).
+- `createGlobe(canvas, options)`: lazy-load an optional 3D globe renderer; its handle supports `setElevationGrid()` and `dispose()`.
 - `setPMTiles(url)`: use a raster PMTiles archive as the basemap.
 - `searchSTAC(endpoint, query)` / `addSTACItem(item)`: discover STAC scenes and load a GeoTIFF asset.
 - `exportImage()` / `restoreUrlState()`: export the canvas and restore a shareable view.
