@@ -34,9 +34,9 @@ A box is checked only when the item is implemented and verified.
 - [x] Pixel inspector: value, date and coordinates (COG/RGB/cube handle `inspect`)
 - [x] Uncertainty layer (standalone + inside CapillaryCube manifests)
 - [x] URL map state and view export
-- [ ] GeoJSON clustering and heatmap
+- [x] GeoJSON clustering and heatmap (extras module: grid clustering + Gaussian heatmap)
 - [ ] Capillary-ready page export
-- [ ] Persian/RTL interface and live examples
+- [x] Persian/RTL interface (locale option, applyLocale, fa digits; live examples still open)
 - [ ] Dogfood personal-site map replacement
 
 ## v0.4 — deeper data
@@ -45,19 +45,19 @@ A box is checked only when the item is implemented and verified.
 - [x] STAC search from the map
 - [x] Zonal statistics integration (approximate, preview grid)
 - [x] Cloud-mask toggle and three-band RGB composite controls (named presets still open)
-- [ ] Declarative JSON map specification
+- [x] Declarative JSON map specification (validateMapSpec/applyMapSpec, schema in docs/API.md)
 - [x] WMS 1.3.0/1.1.1 and WMTS basemaps
-- [ ] CSV point layers
+- [x] CSV point layers (extras; English/Persian headers)
 - [ ] blood-geo / duckblood adapter
 - [ ] MVT and minimal style specification
 
 ## Later
 - [ ] WebGPU, terrain and 3D
-- [ ] Offline tile packs
-- [ ] Spectral profile chart
-- [ ] Draw/edit and measurement tools
-- [ ] React/Vue wrappers
-- [ ] Accessibility audit
+- [x] Offline tile packs (Cache Storage, bounded plan, demo control)
+- [x] Spectral profile chart (COG profileBands / RGB composite, SVG chart)
+- [x] Draw/edit and measurement tools (vertex drag/delete, distance/area fa/en)
+- [x] React/Vue wrappers (separate entry points, no hard framework dependency)
+- [x] Accessibility audit + fixes (keyboard nav, ARIA labels, focus, auditAccessibility)
 
 ## Standing rules
 - Keep the core renderer dependency-free; optional adapter dependencies (`geotiff`, `pmtiles`) load lazily and are documented in FEATURES.md.
@@ -78,11 +78,11 @@ Implemented in the current work:
 - [x] Regression coverage for tile-source switching and public API.
 
 Still open:
-- [ ] Verify COG range behaviour against multiple real public COGs and servers (including CORS/206 responses).
+- [x] Verify COG range behaviour against real public COGs (Sentinel-2 L2A B04/TCI + Mapzen terrain: 206 + CORS *; recorded in docs/API.md). Non-S3 servers unverified.
 - [ ] Browser integration tests for WebGL, touch, context-loss recovery and raster rendering.
 - [ ] Vector MVT decoding and styling; current PMTiles adapter intentionally rejects vector archives.
 - [x] CapillaryCube manifest adapter and uncertainty-layer conventions (`addCapillaryCube`).
-- [ ] Full mobile/accessibility audit, clustering/heatmap and Persian/RTL controls.
+- [x] Clustering/heatmap and Persian/RTL controls (extras). Full mobile audit still open.
 - [ ] Personal-site integration and live deployment (requires a separate review of that repository; do not publish the site without approval).
 
 ## 2026-12-31 — plain-browser adapters, WMS/WMTS, RGB, CapillaryCube, Pages
@@ -111,3 +111,19 @@ Still open:
   CapillaryCube manifest with uncertainty verified against locally
   generated GeoTIFF fixtures served with HTTP range support. Full
   desktop/mobile interaction coverage remains open above.
+
+## 2026-12-31 — extras module phases (branch phases-bcd, local only)
+
+Optional `demo/extras.js` (12,680 B gzip, outside the core budget;
+core 28,244 B gzip of 30,720) plus `demo/react.js` / `demo/vue.js`
+entry points, demo controls, types (`extras.d.ts`, `react.d.ts`,
+`vue.d.ts`) and 16 new unit tests (`test/extras.test.mjs`):
+clustering, heatmap, CSV, declarative JSON spec, Persian/RTL,
+spectral profile, draw/edit + measurement, offline tile packs,
+React/Vue wrappers, accessibility audit/fixes. Headless-Chromium
+screenshot verified clustering (Persian digits), heatmap, RTL panel
+and spectral chart with 0 accessibility issues; basemap tiles did
+not load in that headless run, so tile rendering was not re-verified
+there. Still open: MVT/vector styling (deliberately skipped — large;
+a partial fake would be worse), browser integration tests,
+benchmark page, npm publication, personal-site dogfooding.

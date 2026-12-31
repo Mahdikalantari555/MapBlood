@@ -10,6 +10,18 @@
     ".": {
       "types": "./index.d.ts",
       "import": "./demo/mapblood.js"
+    },
+    "./extras": {
+      "types": "./extras.d.ts",
+      "import": "./demo/extras.js"
+    },
+    "./react": {
+      "types": "./react.d.ts",
+      "import": "./demo/react.js"
+    },
+    "./vue": {
+      "types": "./vue.d.ts",
+      "import": "./demo/vue.js"
     }
   },
   "files": [
@@ -19,12 +31,18 @@
     "README.md",
     "LICENSE",
     "docs/API.md",
-    "FEATURES.md"
+    "FEATURES.md",
+    "demo/extras.js",
+    "demo/react.js",
+    "demo/vue.js",
+    "extras.d.ts",
+    "react.d.ts",
+    "vue.d.ts"
   ],
   "scripts": {
-    "test": "node test/core.test.mjs && node --test test/api.test.mjs",
+    "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs",
     "check:size": "node scripts/check-size.mjs",
-    "check": "node --check demo/mapblood.js && node scripts/check-demo.mjs && npm test && npm run check:size",
+    "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node scripts/check-demo.mjs && npm test && npm run check:size",
     "build:docs": "node scripts/build-docs.mjs"
   },
   "engines": {
