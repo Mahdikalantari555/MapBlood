@@ -874,6 +874,7 @@ export class MapBlood {
   async createGlobe(canvas, options = {}) {
     if (this.destroyed) throw new Error('map has been destroyed');
     const { GlobeView } = await import('./globe.js');
+    if (this.destroyed) throw new Error('map has been destroyed');
     const globe = new GlobeView(canvas, options);
     this.globes ??= new Set();
     this.globes.add(globe);
