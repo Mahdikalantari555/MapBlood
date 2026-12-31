@@ -323,3 +323,12 @@ test('Vue wrapper mounts, emits ready/move and destroys on unmount', async () =>
   assert.equal(destroyed, true);
   assert.equal(vm.map, null);
 });
+
+test('capillaryPageHTML emits a standalone page with the manifest embedded', async () => {
+  const { capillaryPageHTML } = await import('../demo/extras.js');
+  const html = capillaryPageHTML({ variable: 'CWC', frames: [] }, { title: 'Cube <x>' });
+  assert.match(html, /addCapillaryCube/);
+  assert.match(html, /"variable":"CWC"/);
+  assert.doesNotMatch(html, /Cube <x>/);
+  assert.throws(() => capillaryPageHTML(null), TypeError);
+});

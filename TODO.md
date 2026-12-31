@@ -35,7 +35,7 @@ A box is checked only when the item is implemented and verified.
 - [x] Uncertainty layer (standalone + inside CapillaryCube manifests)
 - [x] URL map state and view export
 - [x] GeoJSON clustering and heatmap (extras module: grid clustering + Gaussian heatmap)
-- [ ] Capillary-ready page export
+- [x] Capillary-ready page export (capillaryPageHTML in extras)
 - [x] Persian/RTL interface (locale option, applyLocale, fa digits; live examples still open)
 - [ ] Dogfood personal-site map replacement
 
