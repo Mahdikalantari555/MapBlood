@@ -9,7 +9,7 @@ export interface COGDEMOptions { url:string; band?:number; maxSize?:number; hill
 export interface TerrainLODLevel { step:number; triangles:number; }
 export interface TerrainMetadata { mode:'globe'|'planar'; width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; hillshade:boolean; lodLevels:TerrainLODLevel[]; }\nexport interface COGDEMMetadata extends TerrainMetadata { sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; }
 export interface GlobeOptions { mode?:'globe'|'planar'; yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
-export interface GlobeView { setElevationGrid(grid:ElevationGrid):TerrainMetadata; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; loadTexture(url:string):Promise<GlobeTextureMetadata>; clearTexture():void; render():void; dispose():void; }
+export interface GlobeView { setElevationGrid(grid:ElevationGrid):TerrainMetadata; setMode(mode:'globe'|'planar'):'globe'|'planar'; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; loadTexture(url:string):Promise<GlobeTextureMetadata>; clearTexture():void; render():void; dispose():void; }
 export interface MapBloodOptions {
   center?: [number, number]; zoom?: number; minZoom?: number; maxZoom?: number;
   tileUrl?: string; attribution?: string; maxTiles?: number; tileFadeDuration?: number;
