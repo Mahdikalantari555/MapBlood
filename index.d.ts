@@ -7,7 +7,8 @@ export interface ElevationGrid { width:number; height:number; values:ArrayLike<n
 export interface GlobeTextureMetadata { width:number; height:number; url:string; }
 export interface COGDEMOptions { url:string; band?:number; maxSize?:number; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; }
 export interface TerrainLODLevel { step:number; triangles:number; }
-export interface TerrainMetadata { mode:'globe'|'planar'; width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; hillshade:boolean; lodLevels:TerrainLODLevel[]; }\nexport interface COGDEMMetadata extends TerrainMetadata { sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; }
+export interface TerrainMetadata { mode:'globe'|'planar'; width:number; height:number; bounds:number[]; min:number; max:number; renderedCells:number; validVertices:number; hillshade:boolean; lodLevels:TerrainLODLevel[]; }
+export interface COGDEMMetadata extends TerrainMetadata { sourceWidth:number; sourceHeight:number; previewWidth:number; previewHeight:number; band:number; crs:'EPSG:4326'; nodataMasked:boolean; }
 export interface GlobeOptions { mode?:'globe'|'planar'; yaw?:number; pitch?:number; distance?:number; elevationScale?:number; }
 export interface GlobeView { setElevationGrid(grid:ElevationGrid):TerrainMetadata; setMode(mode:'globe'|'planar'):'globe'|'planar'; loadCOGDEM(options:COGDEMOptions):Promise<COGDEMMetadata>; loadTexture(url:string):Promise<GlobeTextureMetadata>; clearTexture():void; render():void; dispose():void; }
 export interface MapBloodOptions {
