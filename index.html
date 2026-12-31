@@ -115,6 +115,7 @@
   </details>
   <details open><summary>Points, draw, offline · فارسی</summary>
     <div class="pair"><button id="toggleCluster">Clustering</button><button id="toggleHeat">Heatmap</button></div>
+    <button id="toggleVector">Vector tiles + labels + 3D buildings (OpenFreeMap)</button>
     <label>CSV points (lon,lat,…)<textarea id="csvText" rows="3">name,lon,lat,ndvi
 Field A,48.27,31.04,0.62
 Field B,48.30,31.02,0.55
@@ -419,7 +420,15 @@ const samplePoints = { type: 'FeatureCollection', features: Array.from({length: 
   return { type: 'Feature', properties: { id: i },
     geometry: { type: 'Point', coordinates: [48.28 + Math.cos(a) * r, 31.03 + Math.sin(a) * r * 0.75] } };
 })};
-let clusterLayer = null, heatLayer = null, csvLayer = null;
+let clusterLayer = null, heatLayer = null, csvLayer = null, vectorLayer = null;
+document.getElementById('toggleVector').onclick = async e => {
+  if (vectorLayer) { vectorLayer.remove(); vectorLayer = null; e.target.classList.remove('on'); say('Vector layer off'); return; }
+  const vector = await import('./vector.js');
+  vectorLayer = vector.addVectorLayer(map, {});
+  e.target.classList.add('on');
+  say('Vector tiles on: OpenFreeMap MVT, labels and building extrusion (zoom in for buildings)');
+};
+if (new URLSearchParams(location.search).has('vector')) document.getElementById('toggleVector').click();
 document.getElementById('toggleCluster').onclick = e => {
   if (clusterLayer) { clusterLayer.remove(); clusterLayer = null; e.target.classList.remove('on'); return; }
   clusterLayer = extras.addClusterLayer(map, samplePoints, { locale: demoLocale,
