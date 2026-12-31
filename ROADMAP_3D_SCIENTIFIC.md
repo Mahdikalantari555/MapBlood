@@ -18,9 +18,10 @@ This roadmap includes the full requested capability set. It is intentionally sta
 - [x] Record the Capillary ↔ MapBlood responsibility boundary.
 - [x] Record renderer separation and 2D core size constraint.
 - [x] Record versioned interoperability contract requirements.
-- [ ] Add shared manifest JSON Schema and compatibility fixtures in Capillary.
-- [ ] Add MapBlood contract validation and producer/consumer compatibility tests.
-- [ ] Add a reproducible cross-repository integration example.
+- [x] Draft the CapillaryTerrain v1 JSON Schema and example fixture in Capillary; this remains a proposed, unreleased contract.
+- [x] Add initial MapBlood consumer-side validation for the terrain manifest and COG metadata.
+- [ ] Add Capillary producer-side validation, shared schema CI validation and cross-repository compatibility tests.
+- [ ] Add a reproducible end-to-end Capillary DEM export → MapBlood 3D terrain example.
 
 **Acceptance:** Existing CapillaryCube manifests remain valid; new schema fixtures validate both accepted and rejected cases; no circular dependency.
 
