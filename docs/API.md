@@ -446,3 +446,25 @@ fallback, benchmark run) driven over CDP; it needs a Chromium binary
 from `npx playwright install chromium` or `CHROMIUM_PATH`, and runs in
 CI as the `browser` job. Headless Chromium may legitimately lack
 WebGPU — the test reports that instead of failing.
+
+## Vector tiles, labels and 3D buildings (`mapblood/vector`)
+
+Optional module `demo/vector.js` (not in the core bundle): an own MVT
+2.1 protobuf decoder (`decodeMVT`), a minimal style specification
+(fill/line/circle/symbol/extrusion layers with paint properties,
+filters and zoom ranges; see the header comment in `demo/vector.js`),
+canvas-overlay rendering with collision-lite labels, PMTiles vector
+archives, and 3D building extrusion from `render_height`/`height`.
+
+```js
+import { addVectorLayer, DEFAULT_VECTOR_STYLE } from 'mapblood/vector';
+const layer = addVectorLayer(map, {}); // OpenFreeMap keyless tiles via TileJSON
+// or: addVectorLayer(map, { url: 'https://…/{z}/{x}/{y}.pbf', style })
+// or: addVectorLayer(map, { pmtilesUrl: 'https://…/planet.pmtiles', style })
+layer.stats(); layer.remove();
+```
+
+Verified 2026-12-31 against a real OpenFreeMap tile (Tehran z14,
+196,052 bytes, 12 layers incl. building/place/transportation) decoded
+in Node. Extrusion is canvas walls + roof (not a full 3D scene graph);
+labels are single-line with box collision only.

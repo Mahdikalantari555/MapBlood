@@ -12,7 +12,7 @@ console.log(`total: ${total} bytes gzip (budget: 30720)`);
 if (total > 30 * 1024) process.exitCode = 1;
 // Optional modules are reported for honesty but not part of the core
 // budget: they load only when imported.
-for (const file of ['demo/extras.js', 'demo/react.js', 'demo/vue.js', 'demo/webgpu.js', 'demo/bloodgeo.js']) {
+for (const file of ['demo/extras.js', 'demo/react.js', 'demo/vue.js', 'demo/webgpu.js', 'demo/bloodgeo.js', 'demo/vector.js']) {
   const data = await readFile(new URL('../' + file, import.meta.url));
   console.log(`${file}: ${gzipSync(data, { level: 9 }).byteLength} bytes gzip (optional, outside core budget)`);
 }

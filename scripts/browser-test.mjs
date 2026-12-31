@@ -240,9 +240,10 @@ try {
 
   // 3 · Benchmark page runs to completion with real measurements.
   await send('Page.navigate', { url: `${base}/docs/benchmark.html` });
-  await waitFor(`document.getElementById('runAll')`, 'benchmark page to load');
+  await waitFor(`window.__benchmarkReady === true`, 'benchmark page module to load');
   await evaluate(`document.getElementById('runAll').click()`);
-  await waitFor(`window.__benchmarkDone === true`, 'benchmark measurements to finish');
+  try { await waitFor(`window.__benchmarkDone === true`, 'benchmark measurements to finish', 45_000); }
+  catch (e) { console.log('browser-test: benchmark status:', await evaluate(`document.getElementById('status')?.textContent`), 'errors:', pageErrors.join(' | ')); throw e; }
   const bench = await evaluate(`window.__benchmarkResults`);
   if (bench.error) fail(`benchmark page reported an error: ${bench.error}`);
   if (!(bench.coreMath?.microsPerFrameMedian > 0)) fail('benchmark core-math timing missing');

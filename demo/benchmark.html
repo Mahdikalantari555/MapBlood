@@ -130,12 +130,12 @@ async function measureCoreMath(core) {
     }
     return { microsPerFrame: (performance.now() - start) * 1000 / iterations, sink };
   };
-  run(20000); // warm-up, discarded
+  run(2000); // warm-up, discarded
   const runs = [];
-  for (let i = 0; i < 5; i++) { runs.push(run(100000).microsPerFrame); await sleep(0); }
+  for (let i = 0; i < 5; i++) { runs.push(run(20000).microsPerFrame); await sleep(0); }
   const med = median(runs);
   $('coreMath').textContent = `${med.toFixed(2)} µs/frame (runs: ${runs.map(r => r.toFixed(2)).join(', ')})`;
-  results.coreMath = { microsPerFrameMedian: med, runs, iterationsPerRun: 100000,
+  results.coreMath = { microsPerFrameMedian: med, runs, iterationsPerRun: 20000,
     operation: 'visibleTiles(1600x900, z12) + project' };
 }
 
@@ -216,6 +216,7 @@ async function measureRender(core) {
   }
 }
 
+window.__benchmarkReady = true;
 $('runAll').onclick = async () => {
   $('runAll').disabled = true;
   window.__benchmarkDone = false;

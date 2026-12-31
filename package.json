@@ -1,6 +1,6 @@
 {
   "name": "mapblood",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A lightweight Earth-observation WebGL map engine with COG, PMTiles and STAC support",
   "type": "module",
   "main": "./demo/mapblood.js",
@@ -30,6 +30,10 @@
     "./bloodgeo": {
       "types": "./bloodgeo.d.ts",
       "import": "./demo/bloodgeo.js"
+    },
+    "./vector": {
+      "types": "./vector.d.ts",
+      "import": "./demo/vector.js"
     }
   },
   "files": [
@@ -51,12 +55,14 @@
     "demo/bloodgeo.js",
     "webgpu.d.ts",
     "bloodgeo.d.ts",
-    "docs/BLOODGEO.md"
+    "docs/BLOODGEO.md",
+    "demo/vector.js",
+    "vector.d.ts"
   ],
   "scripts": {
-    "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs test/webgpu.test.mjs test/bloodgeo.test.mjs",
+    "test": "node test/core.test.mjs && node --test test/api.test.mjs test/extras.test.mjs test/webgpu.test.mjs test/bloodgeo.test.mjs test/vector.test.mjs",
     "check:size": "node scripts/check-size.mjs",
-    "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node --check demo/webgpu.js && node --check demo/bloodgeo.js && node --check scripts/browser-test.mjs && node scripts/check-demo.mjs && npm test && npm run check:size",
+    "check": "node --check demo/mapblood.js && node --check demo/extras.js && node --check demo/react.js && node --check demo/vue.js && node --check demo/webgpu.js && node --check demo/bloodgeo.js && node --check demo/vector.js && node --check scripts/browser-test.mjs && node scripts/check-demo.mjs && npm test && npm run check:size",
     "build:docs": "node scripts/build-docs.mjs",
     "bench": "node scripts/bench-core.mjs",
     "test:browser": "node scripts/browser-test.mjs"

@@ -48,8 +48,8 @@ A box is checked only when the item is implemented and verified.
 - [x] Declarative JSON map specification (validateMapSpec/applyMapSpec, schema in docs/API.md)
 - [x] WMS 1.3.0/1.1.1 and WMTS basemaps
 - [x] CSV point layers (extras; English/Persian headers)
-- [ ] blood-geo / duckblood adapter
-- [ ] MVT and minimal style specification
+- [x] blood-geo / duckblood adapter (demo/bloodgeo.js; see docs/BLOODGEO.md limits)
+- [x] MVT and minimal style specification (demo/vector.js, OpenFreeMap verified)
 
 ## Later
 - [ ] WebGPU, terrain and 3D
@@ -80,7 +80,7 @@ Implemented in the current work:
 Still open:
 - [x] Verify COG range behaviour against real public COGs (Sentinel-2 L2A B04/TCI + Mapzen terrain: 206 + CORS *; recorded in docs/API.md). Non-S3 servers unverified.
 - [ ] Browser integration tests for WebGL, touch, context-loss recovery and raster rendering.
-- [ ] Vector MVT decoding and styling; current PMTiles adapter intentionally rejects vector archives.
+- [x] Vector MVT decoding, styling, labels, building extrusion; PMTiles vector archives accepted in vector module.
 - [x] CapillaryCube manifest adapter and uncertainty-layer conventions (`addCapillaryCube`).
 - [x] Clustering/heatmap and Persian/RTL controls (extras). Full mobile audit still open.
 - [ ] Personal-site integration and live deployment (requires a separate review of that repository; do not publish the site without approval).
