@@ -16,15 +16,17 @@ displays. Every feature below is judged against that sentence.
 - **Effort** — S: hours to a day · M: a few days · L: a week or more.
 - **Status** — ✅ shipped · 🔨 planned · 💭 later / exploratory.
 
-**Current state (v0.1 prototype, local only, nothing published):** raster
-tiles, smooth pan/zoom with inertia, GeoJSON points/lines/polygons, click
-popups, satellite/streets switch. Blood core (Web-Mercator projection,
-inverse projection, tile enumeration with antimeridian wrap) compiled to
-WebAssembly; JS host does tile cache, WebGL rendering and interaction.
-Measured: **12.8 KB gzip total, zero dependencies** (Leaflet ~42 KB,
-MapLibre ~270 KB); core math **0.60 µs/frame**. No vector tiles, styling,
-labels, terrain, pinch zoom, tile fade-in, parent-tile fallback, or
-raster index layers yet.
+**Current state (v0.2 foundation, 2026-12-31):** raster basemap tiles,
+smooth pan/zoom, touch pinch/double-tap, parent-tile fallback, tile fade-in,
+bounded ready-texture cache, GeoJSON overlays, HTML markers, controls,
+TypeScript declarations, npm metadata and CI size checks. The Blood core
+remains responsible for Web-Mercator projection and visible-tile math.
+The JS host also exposes pre-rendered georeferenced raster overlays,
+date-indexed raster series, pixel sampling and before/after swipe primitives.
+These are not yet a COG reader or a complete Capillary cube integration.
+The CI-enforced gzip budget is **30 KB**; the latest measured JS + WASM
+payload is **17.7 KB gzip**. Browser-level interaction and raster rendering
+tests remain outstanding.
 
 ---
 
@@ -167,13 +169,15 @@ swap.
 
 - **v0.1 (now, local prototype):** raster tiles, pan/zoom/inertia,
   GeoJSON overlay, popups, satellite/streets switch. 12.8 KB gzip.
-- **v0.2 — entry tickets:** pinch zoom, tile fade-in + parent fallback,
-  HTML markers, scale/attribution controls, npm package, size-budget CI,
-  benchmark page.
-- **v0.3 — EO differentiator:** raster index layers from Capillary
-  (colour ramps, opacity), time slider over a multi-date cube, swipe
-  compare, pixel inspector, uncertainty layer, URL state, view export,
-  clustering/heatmap, TypeScript types and live docs.
+- **v0.2 — entry tickets:** implemented core touch navigation, tile fade-in
+  and parent fallback, HTML markers, zoom/reset controls, scale/attribution,
+  API types, package metadata and size-budget CI. Browser integration tests,
+  fullscreen/geolocation, benchmark page and actual npm publication remain.
+- **v0.3 — EO differentiator:** first pre-rendered raster overlay API,
+  colour ramps, opacity, date-indexed image series, pixel sampling and
+  before/after swipe primitives are implemented. Remaining: Capillary cube
+  adapter, UI time slider, uncertainty semantics, URL state, view export,
+  clustering/heatmap, RTL and live docs.
 - **v0.4 — deeper data:** direct COG windows, PMTiles, STAC-in-map,
   zonal statistics, declarative JSON spec, WMS/WMTS, blood-geo adapter,
   first MVT + labels if the EO core is solid.
@@ -198,3 +202,6 @@ swap.
 - 2026-12-31 — Personal-site dogfooding requirement added (replace
   MapLibre in the site's map section as a live showcase); see the use
   case section above. Terrain parity explicitly deferred.
+- 2026-12-31 — v0.2 foundations and initial EO raster primitives committed
+  to main; CI passes syntax, Blood core regression tests and compressed-size
+  budget. Browser-level verification and full v0.3/v0.4 scope remain open.
