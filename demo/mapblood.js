@@ -266,6 +266,17 @@ export class MapBlood {
     return layer;
   }
 
+  async addUncertaintyLayer(options = {}) {
+    const layer = await this.addCOGLayer({
+      ...options,
+      valueRange: options.valueRange || [0, 1],
+      opacity: options.opacity ?? 0.65,
+      colors: options.colors || [[0.10,0.58,0.32],[0.96,0.78,0.18],[0.76,0.12,0.16]]
+    });
+    layer.kind = 'uncertainty';
+    return layer;
+  }
+
   async addCOGSeries(options = {}) {
     const frames = options.frames;
     if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))

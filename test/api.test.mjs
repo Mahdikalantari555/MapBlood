@@ -9,7 +9,7 @@ test('public module exports the map and core loader', () => {
 
 test('Earth-observation and data adapters are present', () => {
   for (const method of ['addRasterLayer','addRasterSeries','addRasterCompare','addCOGLayer',
-    'addCOGSeries','addCOGCompare','searchSTAC','addSTACItem','setPMTiles','exportImage',
+    'addCOGSeries','addCOGCompare','addUncertaintyLayer','searchSTAC','addSTACItem','setPMTiles','exportImage',
     'restoreUrlState','zonalStats']) {
     if (method === 'zonalStats') continue; // exposed on a loaded COG layer handle
     assert.equal(typeof MapBlood.prototype[method], 'function', method);

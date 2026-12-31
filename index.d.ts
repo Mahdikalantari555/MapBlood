@@ -45,6 +45,7 @@ export declare class MapBlood {
   restoreUrlState(): boolean;
   exportImage(options?: {type?:'image/png'|'image/jpeg'|'image/webp';quality?:number}): Promise<Blob>;
   addCOGLayer(options: COGOptions): Promise<COGLayerHandle>;
+  addUncertaintyLayer(options: COGOptions): Promise<COGLayerHandle>;
   addCOGSeries(options: Omit<COGOptions,'url'> & {id?:string;frames:Array<{date:string;url:string;band?:number;valueRange?:[number,number]}>}): Promise<COGSeriesHandle>;
   addCOGCompare(options: Omit<COGOptions,'url'> & {before:COGOptions;after:COGOptions;position?:number}): Promise<COGCompareHandle>;
   searchSTAC(endpoint: string, query?: STACSearchQuery): Promise<STACItem[]>;
