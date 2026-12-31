@@ -282,3 +282,89 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 - PMTiles currently supports raster PNG/JPEG/WebP archives only; MVT decoding is pending.
 - Zonal statistics are approximate over the bounded preview grid.
 - Vector styling, labels, terrain and full browser integration tests are not implemented yet.
+
+## Optional extras module (`mapblood/extras`)
+
+Features that would break the core size budget ship as a separate,
+lazily imported module (`demo/extras.js`, ~12.7 KB gzip, reported by
+`npm run check:size` but outside the 30 KB core gate). The core only
+gained small hooks for it: `locale`/`dir`/`ariaLabel` options,
+keyboard navigation (arrows pan, `+`/`-` zoom, `Home` resets), a
+`click` event with `{lon, lat, x, y, feature}`, `move` events during
+drag/wheel, an `onFrame` overlay hook, and `setTileProvider(fn)`.
+
+```js
+import { addClusterLayer, addHeatmapLayer, addCSVLayer, createDrawTool,
+  applyMapSpec, tilePackPlan, downloadTilePack, offlineTileProvider,
+  spectralProfileFromLayers, renderSpectralProfile, applyLocale,
+  auditAccessibility } from 'mapblood/extras';
+```
+
+| Function | Description |
+|---|---|
+| `addClusterLayer(map, geojson, opts)` | Screen-space grid clustering; Persian-digit counts with `locale:'fa'`; click a cluster to zoom, click a point for `onPoint`. |
+| `addHeatmapLayer(map, geojson, opts)` | Gaussian-splat heatmap, optional `weight` property/function, `radius`, `opacity`. |
+| `addCSVLayer(map, csvText, opts)` | CSV points (quoted fields, `,`/`;`/tab, English or Persian lon/lat headers); clustered by default, `cluster:false` for plain points. `csvToGeoJSON`/`parseCSV` are exported pure helpers; invalid rows are counted in `skipped`. |
+| `createDrawTool(map, {mode})` | Draw/edit point, line or polygon; drag vertices, Alt+click deletes, Enter/double-click finishes, Esc cancels, Ctrl+Z undoes. Live distance/area via `onChange`; finished GeoJSON via `onFinish`. Pure state machine: `DrawSession`; geometry: `haversine`, `pathLength`, `polygonArea`, `formatDistance`, `formatArea` (fa/en). |
+| `spectralProfileFromLayers(handles, lon, lat)` + `renderSpectralProfile(el, profile)` | Band values at a clicked pixel merged from COG (`profileBands` option) and RGB-composite handles, drawn as a dependency-free SVG chart (RTL-aware). |
+| `applyLocale(root, 'fa')` / `enhanceAccessibility(map, root)` | Persian/RTL controls: sets `dir`/`lang`, translates `[data-i18n]` text and `[data-i18n-aria]` labels, labels `[data-map-action]` buttons. `LOCALES`, `formatNumber` exported. |
+| `auditAccessibility(root)` | Returns issues (unlabelled canvas/buttons/inputs, missing `alt`, positive `tabindex`); empty array = clean. |
+| `tilePackPlan({bounds, minZoom, maxZoom, tileUrl, maxTiles})` | Bounded offline-pack enumeration; refuses plans over `maxTiles` (default 2000). |
+| `downloadTilePack(plan)` / `offlineTileProvider({tileUrl})` / `deleteTilePack()` | Cache Storage download with progress, and a provider for `map.setTileProvider()` (optional network fallback). Needs a secure context. |
+
+### Declarative JSON map specification
+
+`applyMapSpec(map, spec)` renders a full map from JSON (validated by
+`validateMapSpec`, which throws with the offending path). Schema v1:
+
+```json
+{
+  "version": 1,
+  "center": [48.28, 31.03], "zoom": 11, "locale": "fa", "dir": "rtl",
+  "basemap": { "type": "tile", "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+               "attribution": "© OpenStreetMap contributors" },
+  "layers": [
+    { "id": "fields", "type": "cluster", "url": "https://…/fields.geojson" },
+    { "id": "heat",   "type": "heatmap", "data": { "type": "FeatureCollection", "features": [] } },
+    { "id": "samples","type": "csv", "data": "lon,lat,ndvi\n48.27,31.04,0.62" },
+    { "id": "ndvi",   "type": "raster", "url": "https://…/ndvi.png", "bounds": [48, 30.8, 48.6, 31.3] },
+    { "id": "cwc",    "type": "cog", "url": "https://…/cwc.tif", "band": 0, "profileBands": [0, 1, 2] },
+    { "id": "rgb",    "type": "cog-rgb", "url": "https://…/scene.tif", "bands": [2, 1, 0] },
+    { "id": "cube",   "type": "capillary", "url": "https://…/cube.json" }
+  ]
+}
+```
+
+`basemap.type` is `tile | wms | wmts | pmtiles` (extra fields pass to
+`setWMS`/`setWMTS`/`setPMTiles`). Layer `type` is `geojson | cluster |
+heatmap | csv | raster | cog | cog-rgb | uncertainty | capillary`;
+remaining fields pass through to the corresponding `add*` call.
+Returns `{ spec, layers: Map<id, handle>, remove() }`.
+
+### React and Vue wrappers
+
+`mapblood/react` exports `createMapBloodComponent(React)` (no JSX, no
+hard dependency) and `loadMapBloodReactComponent()` for bundlers.
+Props: `coreUrl`, `center`, `zoom`, `tileUrl`, `locale`, `onReady`,
+`onMove`, `onClick`, `onError`; unmount destroys the map.
+`mapblood/vue` exports `createMapBloodComponent(Vue)` /
+`loadMapBloodVueComponent()` with the same props and
+`ready`/`move`/`click`/`error` emits.
+
+## COG range verification against real public COGs (2026-12-31)
+
+Checked with `Range: bytes=0-1023` + an `Origin` header, and by
+reading a 64×64 preview through `geotiff@2.1.3` `fromUrl(...,
+{allowFullFile:false})` — the same path `addCOGLayer` uses:
+
+| COG | Range | CORS | Read result |
+|---|---|---|---|
+| Sentinel-2 L2A B04, `https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/39/S/WV/2026/12/S2A_39SWV_20261224_1_L2A/B04.tif` (253 MB, EPSG:32639) | 206, `Content-Range` ok | `Access-Control-Allow-Origin: *` | 10980×10980, 1 band, preview values 1–16017. Slow on the test network (~86 s for header + preview); the file itself is fine. |
+| Sentinel-2 L2A TCI, same scene `…/TCI.tif` (269 MB) | 206 | `*` | Header/range only. |
+| Mapzen terrain tile, `https://s3.amazonaws.com/elevation-tiles-prod/geotiff/10/301/384.tif` (142 KB, EPSG:3857) | 206 | `*` | 512×512, preview −36…182, ~1.7 s. |
+
+Honest limits: only S3-hosted COGs were reachable/verified here;
+servers without `Accept-Ranges` or CORS will still fail in the
+browser, and `addCOGLayer` reads a bounded preview, not tiled
+streaming. Landsat Collection 2 assets on Earth Search are `s3://`
+(requester-pays style) and were not browser-verified.

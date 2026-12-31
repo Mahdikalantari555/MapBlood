@@ -274,6 +274,14 @@ export class MapBlood {
     this.maxTiles = opts.maxTiles ?? 256; this.tileFadeDuration = opts.tileFadeDuration ?? 180;
     this.onTileError = opts.onTileError || null; this.onMove = opts.onMove || null;
     this.markers = new Set(); this.listeners = new Map(); this.pointers = new Map();
+    this.locale = opts.locale || 'en'; this.dir = opts.dir || (this.locale.startsWith('fa') ? 'rtl' : 'ltr');
+    this.onFrame = opts.onFrame || null; // overlay hook, called after each rendered frame
+    canvas.tabIndex = opts.tabIndex ?? 0;
+    canvas.setAttribute('role', 'application');
+    canvas.setAttribute('aria-label', opts.ariaLabel ||
+      (this.dir === 'rtl' ? 'نقشه تعاملی؛ با کلیدهای جهت‌دار حرکت کنید، با + و - بزرگ‌نمایی' :
+        'Interactive map; arrow keys pan, + and - zoom, Home resets'));
+    canvas.setAttribute('dir', this.dir); canvas.setAttribute('lang', this.locale);
     this.gl = canvas.getContext('webgl', { antialias: true });
     if (!this.gl) throw new Error('WebGL is unavailable');
     const gl = this.gl;
@@ -339,7 +347,7 @@ export class MapBlood {
   }
 
   async addCOGLayer(options = {}) {
-    const { url, band = 0, valueRange, maxSize = 2048, opacity = 1, colors, id, onError, maskBand, maskValues = [2,4,5,6,7] } = options;
+    const { url, band = 0, valueRange, maxSize = 2048, opacity = 1, colors, id, onError, maskBand, maskValues = [2,4,5,6,7], profileBands } = options;
     if (typeof url !== 'string' || !url) throw new TypeError('COG url is required');
     if (!Number.isInteger(band) || band < 0) throw new TypeError('band must be a non-negative integer');
     if (!Number.isInteger(maxSize) || maxSize < 64 || maxSize > 8192) throw new TypeError('maxSize must be between 64 and 8192');
@@ -354,6 +362,10 @@ export class MapBlood {
     const width = image.getWidth(), height = image.getHeight();
     const scale = Math.min(1, maxSize / Math.max(width, height));
     const outWidth = Math.max(1, Math.round(width * scale)), outHeight = Math.max(1, Math.round(height * scale));
+    if (profileBands !== undefined && (!Array.isArray(profileBands) || !profileBands.length ||
+        profileBands.some(b => !Number.isInteger(b) || b < 0 || b >= count)))
+      throw new RangeError('profileBands must be valid band indices');
+    const profileValues = profileBands ? await image.readRasters({ samples: profileBands, width: outWidth, height: outHeight, interleave: true }) : null;
     const rasters = await image.readRasters({ samples: [band], width: outWidth, height: outHeight, interleave: true });
     const values = rasters;
     const maskRaster = maskBand === undefined ? null : await image.readRasters({ samples: [maskBand], width: outWidth, height: outHeight, interleave: true });
@@ -439,7 +451,18 @@ export class MapBlood {
       const nextUrl=URL.createObjectURL(nextBlob);previewUrls.add(nextUrl);layer.setUrl(nextUrl);return maskEnabled;
     };
     layer.remove = () => { remove(); for (const previewUrl of previewUrls) URL.revokeObjectURL(previewUrl); previewUrls.clear(); };
-    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, maskBand: maskBand ?? null, maskValues: maskBand === undefined ? null : [...maskValues], valueRange: [lo, hi], bounds, crs };
+    layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, maskBand: maskBand ?? null, maskValues: maskBand === undefined ? null : [...maskValues], valueRange: [lo, hi], bounds, crs, profileBands: profileBands ? [...profileBands] : null };
+    // Spectral profile of one pixel across `profileBands` (preview grid).
+    layer.spectralProfile = (lon, lat) => {
+      if (!profileValues || lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
+      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
+      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
+      const i = y * outWidth + x;
+      if (maskEnabled && mask && !maskValues.includes(mask[i])) return null;
+      const pts = profileBands.map((b, k) => ({ band: b, value: profileValues[i * profileBands.length + k] }))
+        .filter(pt => Number.isFinite(pt.value) && (noData == null || pt.value !== noData));
+      return pts.length ? { id: layer.id, lon, lat, date: options.date || null, points: pts } : null;
+    };
     return layer;
   }
 
@@ -532,6 +555,11 @@ export class MapBlood {
           (maskEnabled && !maskValues.includes(mask[i]))) return null;
       return { id: layer.id, lon, lat, bands: [...bands], values: bandValues,
         maskValue: mask ? mask[i] : null, date: options.date || null };
+    };
+    layer.spectralProfile = (lon, lat) => {
+      const s = layer.inspect(lon, lat);
+      return s && { id: layer.id, lon, lat, date: s.date,
+        points: s.bands.map((b, k) => ({ band: b, value: s.values[k] })) };
     };
     layer.setMaskEnabled = async enabled => {
       if (!mask) throw new Error('this RGB composite has no mask band');
@@ -734,6 +762,16 @@ export class MapBlood {
     return this;
   }
 
+  // Custom tile source: async (z, x, y) => Blob. Used by offline tile
+  // packs (see extras.js); returning/rejecting marks the tile failed.
+  setTileProvider(provider, attribution) {
+    if (typeof provider !== 'function') throw new TypeError('tile provider must be a function');
+    this.tileProvider = provider; this.tileUrlBuilder = null;
+    if (attribution) this.attribution = attribution;
+    this._clearTiles();
+    return this;
+  }
+
   async setPMTiles(url, options = {}) {
     if (typeof url !== 'string' || !url) throw new TypeError('PMTiles URL is required');
     const { PMTiles } = await loadAdapter('pmtiles');
@@ -888,7 +926,7 @@ export class MapBlood {
       if (r.texture) this.gl.deleteTexture(r.texture);
     }
     for (const m of this.markers) m.element.remove();
-    this.tiles.clear(); this.rasters.clear(); this.markers.clear(); this.listeners.clear();
+    this.tiles.clear(); this.rasters.clear(); this.markers.clear(); this.listeners.clear(); this.onFrame = null;
   }
 
   // Screen pixel -> lon/lat, via the Blood core.
@@ -955,8 +993,16 @@ export class MapBlood {
       this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom + dz));
       const after = this.screenToLonLat(e.clientX - r.left, e.clientY - r.top);
       this.center = [this.center[0] + before[0] - after[0], this.center[1] + before[1] - after[1]];
-      this.dirty = true; this.schedule(); this.writeUrlState();
+      this.dirty = true; this.schedule(); this.writeUrlState(); this.emit('move', { center: [...this.center], zoom: this.zoom });
     }, { passive: false, signal });
+    c.addEventListener('keydown', e => {
+      const step = e.shiftKey ? 200 : 60;
+      const keys = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+      if (keys[e.key]) { e.preventDefault(); this.panBy(...keys[e.key]); }
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); this.zoomIn(); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); this.zoomOut(); }
+      else if (e.key === 'Home') { e.preventDefault(); this.resetView(); }
+    }, { signal });
     addEventListener('resize', () => this.resize(), { signal });
     this.initialCenter = [...this.center]; this.initialZoom = this.zoom;
   }
@@ -966,6 +1012,7 @@ export class MapBlood {
     const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
     this.center = this.core.unproject(cx - dx / scale, cy - dy / scale, z);
     this.dirty = true; this.schedule(); this.positionMarkers(); this.writeUrlState();
+    this.emit('move', { center: [...this.center], zoom: this.zoom });
   }
 
   handleClick(e) {
@@ -978,6 +1025,8 @@ export class MapBlood {
       const d = Math.hypot(sx - px, sy - py);
       if (d < bestD) { bestD = d; best = f; }
     }
+    const [lon, lat] = this.screenToLonLat(px, py);
+    this.emit('click', { lon, lat, x: px, y: py, feature: best });
     if (best && this.onClickFeature) this.onClickFeature(best, px, py);
   }
 
@@ -1141,5 +1190,6 @@ export class MapBlood {
       }
     }
     this.positionMarkers();
+    this.onFrame?.();
   }
 }
