@@ -39,6 +39,8 @@ const FS_TEX = `precision mediump float; varying vec2 v; uniform sampler2D t; un
 void main(){ vec4 c=texture2D(t,v); gl_FragColor=vec4(c.rgb,c.a*a); }`;
 const FS_COL = `precision mediump float; uniform vec4 c;
 void main(){ gl_FragColor=c; }`;
+const FS_RASTER = `precision mediump float; varying vec2 v; uniform sampler2D t; uniform float opacity; uniform vec3 lowColor; uniform vec3 midColor; uniform vec3 highColor;
+void main(){ vec4 s=texture2D(t,v); if(s.a<0.01) discard; float q=s.r; vec3 c=q<0.5?mix(lowColor,midColor,q*2.0):mix(midColor,highColor,(q-0.5)*2.0); gl_FragColor=vec4(c,s.a*opacity); }`;
 
 function program(gl, fs) {
   const sh = (type, src) => {
@@ -75,6 +77,8 @@ export class MapBlood {
     const gl = this.gl;
     this.progTex = program(gl, FS_TEX);
     this.progCol = program(gl, FS_COL);
+    this.progRaster = program(gl, FS_RASTER);
+    this.rasters = new Map(); this.rasterSequence = 0;
     this.vbo = gl.createBuffer();
     this.vel = [0, 0]; this.drag = null; this.dirty = true;
     this.bindInput();
@@ -129,12 +133,88 @@ export class MapBlood {
 
   setTileUrl(url, attribution) {
     this.tileUrl = url; if (attribution) this.attribution = attribution;
+    for (const layer of this.rasters.values()) { if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; } if (layer.texture) this.gl.deleteTexture(layer.texture); }
+    this.rasters.clear();
     for (const t of this.tiles.values()) {
       t.cancelled = true;
       if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
       if (t.tex) this.gl.deleteTexture(t.tex);
     }
     this.tiles.clear(); this.dirty = true; this.schedule();
+  }
+
+  addRasterLayer(options) {
+    const { url, bounds, opacity = 1, valueRange = [0, 1], colors = [[0.12,0.24,0.55],[0.95,0.86,0.35],[0.12,0.55,0.28]], onError } = options || {};
+    if (typeof url !== 'string' || !url) throw new TypeError('raster url is required');
+    if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) ||
+        bounds[0] >= bounds[2] || bounds[1] >= bounds[3] || bounds[0] < -180 || bounds[2] > 180 ||
+        bounds[1] < -85.05112878 || bounds[3] > 85.05112878)
+      throw new TypeError('bounds must be [west, south, east, north] within Web-Mercator limits');
+    if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) throw new TypeError('opacity must be between 0 and 1');
+    if (!Array.isArray(valueRange) || valueRange.length !== 2 || !valueRange.every(Number.isFinite) || valueRange[0] >= valueRange[1]) throw new TypeError('valueRange must be [min, max]');
+    if (!Array.isArray(colors) || colors.length !== 3 || colors.some(c => !Array.isArray(c) || c.length !== 3 || c.some(v => !Number.isFinite(v) || v < 0 || v > 1)))
+      throw new TypeError('colors must contain three RGB arrays in the 0–1 range');
+    const id = options.id || `raster-${++this.rasterSequence}`;
+    if (this.rasters.has(id)) throw new Error(`raster layer already exists: ${id}`);
+    const layer = { id, url, bounds: [...bounds], opacity, valueRange: [...valueRange], colors: colors.map(c => [...c]), image: null, texture: null, imageData: null, width: 0, height: 0, onError };
+    const load = nextUrl => {
+      if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; }
+      layer.url = nextUrl;
+      const image = new Image(); layer.image = image;
+      if (/^https?:\\/\\//.test(nextUrl) && new URL(nextUrl).origin !== location.origin) image.crossOrigin = 'anonymous';
+      image.onload = () => {
+        if (this.destroyed || !this.rasters.has(id) || layer.image !== image) return;
+        const gl = this.gl, texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const previousTexture = layer.texture; layer.texture = texture;
+        if (previousTexture) gl.deleteTexture(previousTexture);
+        layer.width = image.naturalWidth; layer.height = image.naturalHeight;
+        try {
+          const canvas = document.createElement('canvas'); canvas.width = layer.width; canvas.height = layer.height;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(image, 0, 0);
+          layer.imageData = ctx.getImageData(0, 0, layer.width, layer.height);
+        } catch (error) { layer.imageData = null; layer.onError?.(error); }
+        this.dirty = true; this.schedule();
+      };
+      image.onerror = () => { if (!this.destroyed && this.rasters.has(id)) layer.onError?.(new Error(`Raster image failed to load: ${nextUrl}`)); };
+      image.src = nextUrl;
+    };
+    this.rasters.set(id, layer); load(url); this.dirty = true; this.schedule();
+    return {
+      id,
+      setOpacity: value => { if (!Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('opacity must be between 0 and 1'); layer.opacity = value; this.dirty = true; this.schedule(); },
+      setUrl: nextUrl => { if (typeof nextUrl !== 'string' || !nextUrl) throw new TypeError('url is required'); load(nextUrl); },
+      inspect: (lon, lat) => {
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) throw new TypeError('coordinates must be finite');
+        if (!layer.imageData) return null;
+        const [west, south, east, north] = layer.bounds;
+        if (lon < west || lon > east || lat < south || lat > north) return null;
+        const x = Math.min(layer.width - 1, Math.max(0, Math.floor((lon - west) / (east - west) * layer.width)));
+        const y = Math.min(layer.height - 1, Math.max(0, Math.floor((north - lat) / (north - south) * layer.height)));
+        const offset = (y * layer.width + x) * 4, pixel = layer.imageData.data;
+        if (pixel[offset + 3] === 0) return null;
+        const normalized = pixel[offset] / 255;
+        return { id, lon, lat, normalized, value: layer.valueRange[0] + normalized * (layer.valueRange[1] - layer.valueRange[0]), pixel: [pixel[offset], pixel[offset+1], pixel[offset+2], pixel[offset+3]] };
+      },
+      remove: () => { if (layer.image) { layer.image.onload = null; layer.image.onerror = null; layer.image.src = ''; } if (layer.texture) this.gl.deleteTexture(layer.texture); this.rasters.delete(id); this.dirty = true; this.schedule(); }
+    };
+  }
+
+  addRasterSeries(options) {
+    const frames = options?.frames;
+    if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))
+      throw new TypeError('frames must be a non-empty array of {date, url}');
+    const sorted = [...frames].sort((a,b) => a.date.localeCompare(b.date));
+    const layer = this.addRasterLayer({ ...options, url: sorted[0].url });
+    let date = sorted[0].date;
+    return { id: layer.id, dates: sorted.map(f => f.date), get date() { return date; },
+      setDate: nextDate => { const frame = sorted.find(f => f.date === nextDate); if (!frame) throw new RangeError(`unknown raster date: ${nextDate}`); if (frame.date !== date) { date = frame.date; layer.setUrl(frame.url); } return date; },
+      setOpacity: layer.setOpacity, inspect: layer.inspect, remove: layer.remove };
   }
 
   addGeoJSON(fc) { this.features.push(...(fc.features || [fc])); this.dirty = true; this.schedule(); return this; }
@@ -353,6 +433,32 @@ export class MapBlood {
       gl.bindTexture(gl.TEXTURE_2D, texture.tex);
       gl.uniform1f(gl.getUniformLocation(this.progTex, 'a'), alpha);
       gl.bufferData(gl.ARRAY_BUFFER, this.quad(sx, sy, size, ...uv), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    // Georeferenced raster overlays. Source red channel stores a normalized value;
+    // transparent pixels are treated as nodata. Colors are supplied as RGB 0–1.
+    gl.useProgram(this.progRaster);
+    const rp = gl.getAttribLocation(this.progRaster, 'p'), ruv = gl.getAttribLocation(this.progRaster, 'uv');
+    gl.enableVertexAttribArray(rp); gl.enableVertexAttribArray(ruv);
+    gl.vertexAttribPointer(rp, 2, gl.FLOAT, false, 16, 0);
+    gl.vertexAttribPointer(ruv, 2, gl.FLOAT, false, 16, 8);
+    gl.uniform1i(gl.getUniformLocation(this.progRaster, 't'), 0);
+    for (const layer of this.rasters.values()) {
+      if (!layer.texture) continue;
+      const [west, south, east, north] = layer.bounds;
+      const nw = this.lonLatToScreen(west, north), ne = this.lonLatToScreen(east, north);
+      const sw = this.lonLatToScreen(west, south), se = this.lonLatToScreen(east, south);
+      const pos = p => [p[0] / this.w * 2 - 1, 1 - p[1] / this.h * 2];
+      const a = pos(nw), b = pos(ne), c = pos(sw), d = pos(se);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        ...a,0,0, ...b,1,0, ...c,0,1, ...b,1,0, ...d,1,1, ...c,0,1
+      ]), gl.DYNAMIC_DRAW);
+      gl.uniform1f(gl.getUniformLocation(this.progRaster, 'opacity'), layer.opacity);
+      for (const [name, color] of [['lowColor',layer.colors[0]],['midColor',layer.colors[1]],['highColor',layer.colors[2]]])
+        gl.uniform3fv(gl.getUniformLocation(this.progRaster, name), color);
+      gl.bindTexture(gl.TEXTURE_2D, layer.texture);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 

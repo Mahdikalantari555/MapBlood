@@ -49,6 +49,7 @@ map.addLayer({
 - `setTileUrl(template, attribution)`: replace the raster tile source. Templates use `{z}`, `{x}`, and `{y}`.
 - `addLayer(geojson)`, `addGeoJSON(geojson)`, `setGeoJSON(geojson)`.
 - `addMarker(element, [lon, lat])`: attach a themeable HTML marker; returns a removable handle.
+- `addRasterLayer(options)` / `addRasterSeries(options)`: display georeferenced scientific images, switch dates and inspect encoded pixel values. These accept pre-rendered PNG/WebP inputs, not COG files.
 - `on(event, callback)`: subscribe to `move`, `zoom`, and `tileerror`; returns an unsubscribe function.
 - `destroy()`: release WebGL textures, markers and resize observation.
 

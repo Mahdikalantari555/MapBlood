@@ -9,6 +9,17 @@ export interface MapBloodOptions {
   onTileError?: (error: {z:number;x:number;y:number;url:string}) => void;
   onClickFeature?: (feature: GeoJSONFeature, x: number, y: number) => void;
 }
+export interface RasterLayerOptions {
+  id?: string; url: string; bounds: [number, number, number, number]; opacity?: number;
+  valueRange?: [number, number]; colors?: [[number,number,number],[number,number,number],[number,number,number]];
+  onError?: (error: Error) => void;
+}
+export interface RasterLayerHandle {
+  id: string; setOpacity(value: number): void; setUrl(url: string): void;
+  inspect(lon: number, lat: number): {id:string;lon:number;lat:number;normalized:number;value:number;pixel:number[]} | null;
+  remove(): void;
+}
+export interface RasterSeriesHandle extends RasterLayerHandle { dates: string[]; readonly date: string; setDate(date: string): string; }
 export interface GeoJSONFeature {
   type: "Feature"; properties?: Record<string, unknown> | null;
   geometry: { type: string; coordinates: unknown };
@@ -25,6 +36,8 @@ export declare class MapBlood {
   setGeoJSON(data: GeoJSONFeature | {type:"FeatureCollection";features:GeoJSONFeature[]}): this;
   addLayer(data: GeoJSONFeature | {type:"FeatureCollection";features:GeoJSONFeature[]}): {remove():void};
   addMarker(element: HTMLElement, lngLat: [number, number]): {remove():void};
+  addRasterLayer(options: RasterLayerOptions): RasterLayerHandle;
+  addRasterSeries(options: Omit<RasterLayerOptions, 'url'> & {frames: Array<{date:string;url:string}>}): RasterSeriesHandle;
   on(type: "move" | "zoom" | "tileerror", callback: (detail: any) => void): () => void;
   destroy(): void;
 }

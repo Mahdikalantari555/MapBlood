@@ -37,6 +37,8 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `addGeoJSON(geojson)` | Append GeoJSON features. |
 | `setGeoJSON(geojson)` | Replace all GeoJSON features. |
 | `addMarker(element, lngLat)` | Add a positioned HTML marker; returns `remove()`. |
+| `addRasterLayer(options)` | Add a georeferenced PNG/WebP raster with bounds, opacity and a three-stop colour ramp. Returns `setOpacity()`, `setUrl()`, `inspect()` and `remove()`. |
+| `addRasterSeries(options)` | Add date-indexed raster images; returns `dates`, `setDate()` and raster-layer methods. |
 | `on(event, callback)` | Subscribe to `move`, `zoom`, or `tileerror`; returns unsubscribe. |
 | `destroy()` | Release map resources. |
 
@@ -53,6 +55,41 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `tileFadeDuration` | `180` | Tile fade-in duration in milliseconds; set 0 to disable. |
 | `onTileError` | `null` | Called when a tile request fails. |
 | `onClickFeature` | `null` | Called when a GeoJSON point is clicked. |
+
+## Earth-observation raster overlays
+
+Raster images are georeferenced by `bounds: [west, south, east, north]`. The image's red channel is interpreted as a normalized sample from 0 to 1; `valueRange: [min, max]` maps that normalized sample to a physical or scientific value. Fully transparent pixels are nodata. A three-stop RGB colour ramp is supplied as normalized RGB triples.
+
+```js
+const ndvi = map.addRasterLayer({
+  id: 'ndvi',
+  url: '/data/ndvi-2026-06-01.png',
+  bounds: [48.1, 30.8, 48.5, 31.2],
+  valueRange: [-1, 1],
+  opacity: 0.8,
+  colors: [[0.55,0.25,0.12], [0.95,0.88,0.35], [0.08,0.48,0.20]]
+});
+const sample = ndvi.inspect(48.28, 31.03);
+// { id, lon, lat, normalized, value, pixel }
+ndvi.setOpacity(0.65);
+```
+
+A time series is a set of date-to-image references sharing one extent and rendering configuration:
+
+```js
+const series = map.addRasterSeries({
+  id: 'ndvi-series',
+  bounds: [48.1, 30.8, 48.5, 31.2],
+  valueRange: [-1, 1],
+  frames: [
+    { date: '2026-05-01', url: '/data/ndvi-may.png' },
+    { date: '2026-06-01', url: '/data/ndvi-june.png' }
+  ]
+});
+series.setDate('2026-06-01');
+```
+
+This is an image-overlay interface, not a GeoTIFF/COG decoder. Input images must already be rendered to PNG/WebP with a known extent and a single-channel value encoding. Cross-origin images need CORS permission. Pixel inspection returns `null` until image pixels are readable or when the coordinate is outside the extent/nodata.
 
 ## Interaction
 
