@@ -19,7 +19,7 @@ for (const page of ['demo/index.html', 'docs/index.html']) {
   console.log(`${page} module syntax + import map: PASS`);
 }
 // The Pages copy must be the generated output of scripts/build-docs.mjs.
-for (const file of ['index.html', 'mapblood.js', 'core.wasm']) {
+for (const file of ['index.html', 'mapblood.js', 'globe.js', 'core.wasm']) {
   const [demo, docs] = await Promise.all([
     readFile(new URL(`demo/${file}`, root)), readFile(new URL(`docs/${file}`, root))]);
   if (!demo.equals(docs)) throw new Error(`docs/${file} is stale; run npm run build:docs`);
