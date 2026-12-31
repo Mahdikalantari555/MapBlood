@@ -291,6 +291,9 @@ The 3D renderer is loaded only when requested and uses a separate canvas so it d
 ```js
 const globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });
 globe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], values: [12,18,10,20,45,22,9,16,11] });
+// Or load an EPSG:4326 COG DEM (HTTP range/CORS access required):
+const dem = await globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 256 });
+console.log(dem.min, dem.max, dem.renderedCells);
 // Later: globe.dispose();
 ```
 
