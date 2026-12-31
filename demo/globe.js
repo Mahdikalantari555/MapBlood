@@ -46,16 +46,18 @@ export class GlobeView{
   if(typeof url!=='string'||!url)throw TypeError('COG DEM url is required');
   if(!Number.isInteger(band)||band<0)throw TypeError('COG DEM band must be a non-negative integer');
   if(!Number.isInteger(maxSize)||maxSize<2||maxSize>256)throw RangeError('COG DEM maxSize must be an integer from 2 to 256');
+  const scale=options.scale??1,offset=options.offset??0;if(!Number.isFinite(scale)||scale===0||!Number.isFinite(offset))throw TypeError('COG DEM scale must be finite and non-zero; offset must be finite');
+  if(options.nodata!==undefined&&options.nodata!==null&&!Number.isFinite(options.nodata))throw TypeError('COG DEM NoData must be numeric or null');
   const {fromUrl}=await import('geotiff'),tiff=await fromUrl(url),image=await tiff.getImage();
   const keys=image.getGeoKeys()||{};
   if(keys.GeographicTypeGeoKey!==4326)throw Error('3D COG DEM currently requires EPSG:4326; projected DEM reprojection is pending');
   const [west,south,east,north]=image.getBoundingBox(),width=image.getWidth(),height=image.getHeight();
   if(!(west<east&&south<north)||width<2||height<2)throw Error('COG DEM has invalid geographic bounds or dimensions');
+  if(options.expectedBounds!==undefined){const expected=options.expectedBounds;if(!Array.isArray(expected)||expected.length!==4||!expected.every(Number.isFinite))throw TypeError('Expected COG bounds must contain four finite coordinates');const tolerance=Math.max((east-west)/Math.max(1,width-1),(north-south)/Math.max(1,height-1))*1.5;if(expected.some((value,index)=>Math.abs(value-[west,south,east,north][index])>tolerance))throw Error('Capillary terrain grid bounds do not match the COG asset bounds');}
   const samples=image.getSamplesPerPixel?.()??1;if(band>=samples)throw RangeError('COG DEM band is outside the available sample range');
   const factor=Math.min(1,maxSize/Math.max(width,height)),outWidth=Math.max(2,Math.round(width*factor)),outHeight=Math.max(2,Math.round(height*factor));
   const raster=await image.readRasters({samples:[band],width:outWidth,height:outHeight,interleave:true});
   const nodataRaw=options.nodata!==undefined?options.nodata:image.getGDALNoData?.(),nodata=nodataRaw===null||nodataRaw===undefined?null:Number(nodataRaw);
-  const scale=options.scale??1,offset=options.offset??0;if(!Number.isFinite(scale)||scale===0||!Number.isFinite(offset))throw TypeError('COG DEM scale must be finite and non-zero; offset must be finite');
   const values=Array.from(raster,Number),valid=new Array(values.length).fill(true);let min=Infinity,max=-Infinity;
   for(let i=0;i<values.length;i++){const raw=values[i];if(!Number.isFinite(raw)||(nodata!==null&&raw===nodata)){valid[i]=false;values[i]=NaN;continue;}const v=raw*scale+offset;if(!Number.isFinite(v))throw RangeError('COG DEM scale/offset produced a non-finite elevation');values[i]=v;if(v<min)min=v;if(v>max)max=v;}
   if(min===Infinity)throw Error('COG DEM contains no valid elevation samples');
@@ -75,9 +77,7 @@ export class GlobeView{
   if(elevation.offset!==undefined&&!Number.isFinite(elevation.offset))throw TypeError('Capillary terrain offset must be finite');
   if(!provenance||typeof provenance.producer!=='string'||!provenance.producer.trim()||typeof provenance.operation!=='string'||!provenance.operation.trim())throw TypeError('Capillary terrain provenance requires producer and operation');
   const {baseUrl,...renderOptions}=options;let url;try{url=new URL(asset.href,baseUrl).href;}catch{throw TypeError('Capillary terrain asset href must be absolute or resolved with options.baseUrl');}
-  const metadata=await this.loadCOGDEM({...renderOptions,url,nodata:elevation.nodata,scale:elevation.scale??1,offset:elevation.offset??0,verticalUnits:elevation.units,verticalDatum:elevation.verticalDatum});
-  const actual=metadata.bounds,tolerance=Math.max((actual[2]-actual[0])/Math.max(1,metadata.sourceWidth-1),(actual[3]-actual[1])/Math.max(1,metadata.sourceHeight-1))*1.5;
-  if(grid.bounds.some((value,index)=>Math.abs(value-actual[index])>tolerance))throw Error('Capillary terrain grid bounds do not match the COG asset bounds');
+  const metadata=await this.loadCOGDEM({...renderOptions,url,nodata:elevation.nodata,scale:elevation.scale??1,offset:elevation.offset??0,verticalUnits:elevation.units,verticalDatum:elevation.verticalDatum,expectedBounds:grid.bounds});
   return {...metadata,manifestType:manifest.type,schemaVersion:manifest.schemaVersion,assetRole:asset.role,provenance:{...provenance}};
  }
  async loadTexture(url){
