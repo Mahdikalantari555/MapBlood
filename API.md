@@ -2,7 +2,9 @@
 
 ## Loading the Blood core
 
-`loadCore(url)` fetches and instantiates the WebAssembly module and returns an object implementing `project`, `unproject`, and `visibleTiles`. The URL must be reachable from the page origin and the server must serve the WASM file with a compatible MIME type.
+`loadCore(url)` fetches and instantiates the WebAssembly module and returns an object implementing `project`, `unproject`, and `visibleTiles`, plus batch methods that transform `Float64Array` coordinate pairs in place in one WASM call: `projectBatch(pairs, zoom)`, `unprojectBatch(pairs, zoom)` and `toScreenBatch(pairs, center, zoom, scale, width, height)` ((lon,lat) pairs to screen pixels). `loadCore` also accepts raw bytes (`ArrayBuffer`/`Uint8Array`, e.g. in Node). With an older `core.wasm` lacking the batch exports, the batch methods fall back to per-point calls. The returned object also exposes `exports` (raw WASM exports) and `scratch(bytes)` (growable scratch allocator) — the shared-buffer ABI the extras clustering/heatmap wrappers use for `cluster_keys`/`heat_splat`. The URL must be reachable from the page origin and the server must serve the WASM file with a compatible MIME type.
+
+`map.lonLatToScreenBatch(pairs)` is the map-level batch form of `lonLatToScreen` (used per frame for GeoJSON rings and markers). Pure display-stretch helpers `paintBand(values, {lo, hi, noData, mask, maskValues, maskEnabled, pixels})` and `paintRGB(values, {stretches, gamma, ...})` are exported for tests/benchmarks; gamma uses a 16k-entry LUT accurate to ±1 byte.
 
 ## Optional adapter dependencies
 
@@ -306,7 +308,7 @@ console.log(dem.min, dem.max, dem.renderedCells, dem.lodLevels);\n// Switch to p
 ## Optional extras module (`mapblood/extras`)
 
 Features that would break the core size budget ship as a separate,
-lazily imported module (`demo/extras.js`, ~12.7 KB gzip, reported by
+lazily imported module (`demo/extras.js`, ~14.5 KB gzip, reported by
 `npm run check:size` but outside the 30 KB core gate). The core only
 gained small hooks for it: `locale`/`dir`/`ariaLabel` options,
 keyboard navigation (arrows pan, `+`/`-` zoom, `Home` resets), a
@@ -322,8 +324,8 @@ import { addClusterLayer, addHeatmapLayer, addCSVLayer, createDrawTool,
 
 | Function | Description |
 |---|---|
-| `addClusterLayer(map, geojson, opts)` | Screen-space grid clustering; Persian-digit counts with `locale:'fa'`; click a cluster to zoom, click a point for `onPoint`. |
-| `addHeatmapLayer(map, geojson, opts)` | Gaussian-splat heatmap, optional `weight` property/function, `radius`, `opacity`. |
+| `addClusterLayer(map, geojson, opts)` | Screen-space grid clustering (Blood-core batch projection/binning); Persian-digit counts with `locale:'fa'`; click a cluster to zoom, click a point for `onPoint`. Pure helper: `clusterPoints(points, project, {radius, minPoints, core, batchProject})`. |
+| `addHeatmapLayer(map, geojson, opts)` | Gaussian-splat heatmap (Blood-core separable splat, JS fallback), optional `weight` property/function, `radius`, `opacity`. Pure helpers: `heatmapIntensity(points, project, {width, height, radius, weight, core, batchProject})`, `heatColor(q)`, `heatRamp(grid, max, opacity)`. |
 | `addCSVLayer(map, csvText, opts)` | CSV points (quoted fields, `,`/`;`/tab, English or Persian lon/lat headers); clustered by default, `cluster:false` for plain points. `csvToGeoJSON`/`parseCSV` are exported pure helpers; invalid rows are counted in `skipped`. |
 | `createDrawTool(map, {mode})` | Draw/edit point, line or polygon; drag vertices, Alt+click deletes, Enter/double-click finishes, Esc cancels, Ctrl+Z undoes. Live distance/area via `onChange`; finished GeoJSON via `onFinish`. Pure state machine: `DrawSession`; geometry: `haversine`, `pathLength`, `polygonArea`, `formatDistance`, `formatArea` (fa/en). |
 | `spectralProfileFromLayers(handles, lon, lat)` + `renderSpectralProfile(el, profile)` | Band values at a clicked pixel merged from COG (`profileBands` option) and RGB-composite handles, drawn as a dependency-free SVG chart (RTL-aware). |
