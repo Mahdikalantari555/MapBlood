@@ -35,6 +35,7 @@ The tile URL template must contain `{z}`, `{x}`, and `{y}`. Cross-origin tile se
 | `setTileUrl(template, attribution?)` | Change raster source and clear cached textures without removing overlays. |
 | `setPMTiles(url, options?)` | Read raster tiles from a remote PMTiles archive using HTTP range requests. |
 | `addCOGLayer(options)` | Read a COG band over HTTP range requests and render a bounded preview. |
+| `addUncertaintyLayer(options)` | Render a COG uncertainty band with a low-to-high green/yellow/red ramp. |
 | `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
 | `addCOGCompare(options)` | Compare two COG scenes with a swipe divider. |
 | `addCOGSeries(options)` | Load date-indexed COG scenes and switch the active date asynchronously. |
