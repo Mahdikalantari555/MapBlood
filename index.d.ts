@@ -2,7 +2,18 @@ export interface MapBloodCore {
   project(lon: number, lat: number, zoom: number): [number, number];
   unproject(x: number, y: number, zoom: number): [number, number];
   visibleTiles(lon: number, lat: number, zoom: number, width: number, height: number): Array<[number, number, number, number]>;
+  /** In-place batch transforms of Float64Array coordinate pairs. */
+  projectBatch(pairs: Float64Array, zoom: number): Float64Array;
+  unprojectBatch(pairs: Float64Array, zoom: number): Float64Array;
+  toScreenBatch(pairs: Float64Array, center: [number, number], zoom: number, scale: number, width: number, height: number): Float64Array;
+  /** Raw WASM exports + growable scratch allocator (extras batch ABI). */
+  exports: WebAssembly.Exports;
+  scratch(bytes: number): number;
 }
+export interface PaintBandOptions { lo: number; hi: number; noData?: number | null; mask?: ArrayLike<number> | null; maskValues?: number[]; maskEnabled?: boolean; pixels?: Uint8ClampedArray }
+export interface PaintRGBOptions { stretches: Array<[number, number]>; gamma?: number; noData?: number | null; mask?: ArrayLike<number> | null; maskValues?: number[]; maskEnabled?: boolean; pixels?: Uint8ClampedArray }
+export declare function paintBand(values: ArrayLike<number>, options: PaintBandOptions): Uint8ClampedArray;
+export declare function paintRGB(values: ArrayLike<number>, options: PaintRGBOptions): Uint8ClampedArray;
 export interface ElevationGrid { width:number; height:number; values:ArrayLike<number>; valid?:ArrayLike<boolean>; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; bounds?:[number,number,number,number]; min?:number; max?:number; }
 export interface GlobeTextureMetadata { width:number; height:number; url:string; }
 export interface COGDEMOptions { url:string; band?:number; maxSize?:number; hillshade?:boolean; lightAzimuth?:number; lightAltitude?:number; nodata?:number|null; scale?:number; offset?:number; verticalUnits?:string; verticalDatum?:string; }
@@ -91,7 +102,7 @@ export interface GeoJSONFeature {
   type: "Feature"; properties?: Record<string, unknown> | null;
   geometry: { type: string; coordinates: unknown };
 }
-export declare function loadCore(url: string | URL): Promise<MapBloodCore>;
+export declare function loadCore(source: string | URL | ArrayBuffer | Uint8Array): Promise<MapBloodCore>;
 export declare function utmToLonLat(easting:number,northing:number,zone:number,northernHemisphere?:boolean):[number,number];
 export declare function buildWmsTileUrl(options: WMSOptions, z:number, x:number, y:number): string;
 export declare function buildWmtsTileUrl(options: WMTSOptions, z:number, x:number, y:number): string;
@@ -109,6 +120,7 @@ export declare class MapBlood {
   setTileProvider(provider: (z:number,x:number,y:number) => Promise<Blob>, attribution?: string): this;
   locale: string; dir: 'ltr' | 'rtl'; onFrame: (() => void) | null;
   lonLatToScreen(lon:number,lat:number): [number,number];
+  lonLatToScreenBatch(pairs:Float64Array): Float64Array;
   screenToLonLat(x:number,y:number): [number,number];
   setWMTS(options: WMTSOptions): this;
   restoreUrlState(): boolean;

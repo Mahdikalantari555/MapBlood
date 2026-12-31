@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MapBlood, loadCore, utmToLonLat, buildWmsTileUrl, buildWmtsTileUrl,
-  parseCapillaryCube, validateRgbBands } from '../demo/mapblood.js';
+  parseCapillaryCube, validateRgbBands, paintBand, paintRGB } from '../demo/mapblood.js';
+import { readFileSync } from 'node:fs';
 
 test('public module exports the map and core loader', () => {
   assert.equal(typeof MapBlood, 'function');
@@ -304,4 +305,38 @@ test('Capillary terrain adapter rejects missing vertical semantics and CRS', asy
   await assert.rejects(() => view.loadCapillaryTerrain(manifest), /EPSG:4326 bounds/);
   manifest.grid.crs='EPSG:4326';
   await assert.rejects(() => view.loadCapillaryTerrain(manifest), /units and vertical datum/);
+});
+
+test('loadCore from bytes exposes batch projection', async () => {
+  const core = await loadCore(readFileSync(new URL('../demo/core.wasm', import.meta.url)));
+  const pairs = new Float64Array([51.3890, 35.6892, 48.28, 31.03]);
+  const orig = Float64Array.from(pairs);
+  core.projectBatch(pairs, 10);
+  assert.deepEqual([pairs[0], pairs[1]], core.project(orig[0], orig[1], 10));
+  core.unprojectBatch(pairs, 10);
+  assert.ok(Math.abs(pairs[0] - orig[0]) < 1e-9 && Math.abs(pairs[1] - orig[1]) < 1e-9);
+  const screen = Float64Array.from([48.28, 31.03]);
+  core.toScreenBatch(screen, [48.28, 31.03], 10, 1, 1600, 900);
+  assert.deepEqual([...screen], [800, 450]);
+  assert.equal(typeof MapBlood.prototype.lonLatToScreenBatch, 'function');
+});
+
+test('paintBand/paintRGB stretch, mask, nodata and gamma', () => {
+  const values = new Float32Array([0, 0.3, 0.6, NaN, -9999]);
+  const mask = new Uint8Array([2, 3, 4, 2, 2]);
+  const pixels = paintBand(values, { lo: 0, hi: 0.6, noData: -9999, mask, maskValues: [2, 4, 5, 6, 7] });
+  assert.deepEqual([...pixels.slice(0, 4)], [0, 0, 0, 255]);
+  assert.deepEqual([...pixels.slice(4, 8)], [128, 128, 128, 0]); // masked out
+  assert.deepEqual([...pixels.slice(8, 12)], [255, 255, 255, 255]);
+  assert.equal(pixels[15], 0); // NaN
+  assert.equal(pixels[19], 0); // nodata
+  const rgb = paintRGB(new Float32Array([0, 1500, 3000, NaN, 0, 0]),
+    { stretches: [[0, 3000], [0, 3000], [0, 3000]], gamma: 2.2, mask: new Uint8Array([2, 2]), maskValues: [2] });
+  assert.equal(rgb[0], 0);
+  assert.ok(Math.abs(rgb[1] - Math.round(0.5 ** (1 / 2.2) * 255)) <= 1);
+  assert.equal(rgb[2], 255);
+  assert.equal(rgb[7], 0); // NaN channel invalidates pixel
+  const linear = paintRGB(new Float32Array([1500, 1500, 1500]),
+    { stretches: [[0, 3000], [0, 3000], [0, 3000]] });
+  assert.deepEqual([...linear], [128, 128, 128, 255]);
 });

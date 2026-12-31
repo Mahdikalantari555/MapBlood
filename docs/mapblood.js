@@ -1,15 +1,19 @@
-// MapBlood — a light, fast web map for Earth observation.
-// Blood core (WebAssembly) owns projection and tile math;
-// this host owns the canvas, tile cache and WebGL rendering.
-// The core renderer is dependency-free. The COG and PMTiles adapters
-// lazily import the optional `geotiff` / `pmtiles` packages; in a plain
-// browser page, resolve those bare specifiers with an import map (see
-// demo/index.html), or install them when using npm/a bundler.
+// MapBlood — a light, fast web map for Earth observation. The Blood
+// core (WebAssembly) owns projection/tile/batch math; this host owns
+// canvas, tile cache and WebGL. Core is dependency-free; COG/PMTiles
+// adapters lazily import optional `geotiff`/`pmtiles` (import map in
+// plain browser pages, npm install with a bundler).
 
-export async function loadCore(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`MapBlood WASM request failed: ${response.status} ${response.statusText}`);
-  const bytes = await response.arrayBuffer();
+// Load the Blood/WASM core from a URL or raw bytes (Node tests).
+// Batch methods transform Float64Array pairs in place in one WASM
+// call, falling back to per-point calls on older core.wasm builds.
+export async function loadCore(source) {
+  let bytes = source;
+  if (typeof source === 'string' || source instanceof URL) {
+    const response = await fetch(source);
+    if (!response.ok) throw new Error(`MapBlood WASM request failed: ${response.status} ${response.statusText}`);
+    bytes = await response.arrayBuffer();
+  }
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const ex = instance.exports;
   if (ex.__wasm_call_ctors) ex.__wasm_call_ctors();
@@ -18,22 +22,134 @@ export async function loadCore(url) {
   const ptr = ex.blood_alloc(4096 * 8, 16) >>> 0;
   if (!ptr) throw new Error('MapBlood WASM memory allocation failed');
   const buf = () => new Float64Array(ex.memory.buffer, ptr, 4096);
-  return {
-    project(lon, lat, zoom) {
-      ex.project(lon, lat, zoom, ptr, 4096);
-      const b = buf(); return [b[0], b[1]];
-    },
-    unproject(x, y, zoom) {
-      ex.unproject(x, y, zoom, ptr, 4096);
-      const b = buf(); return [b[0], b[1]];
-    },
-    visibleTiles(lon, lat, zoom, w, h) {
-      const n = ex.visible_tiles(lon, lat, zoom, w, h, ptr, 4096);
-      const b = buf(), out = [];
-      for (let i = 0; i < n; i++) out.push([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
-      return out;
-    },
+  const project = (lon, lat, zoom) => {
+    ex.project(lon, lat, zoom, ptr, 4096);
+    const b = buf(); return [b[0], b[1]];
   };
+  const unproject = (x, y, zoom) => {
+    ex.unproject(x, y, zoom, ptr, 4096);
+    const b = buf(); return [b[0], b[1]];
+  };
+  // Growable batch scratch; recreate views after scratch() (growth
+  // detaches the old ArrayBuffer).
+  let sPtr = 0, sBytes = 0;
+  const scratch = needed => {
+    if (needed > sBytes) {
+      if (sPtr && ex.blood_free) ex.blood_free(sPtr, sBytes, 16);
+      sBytes = Math.max(needed, sBytes * 2, 65536);
+      sPtr = ex.blood_alloc(sBytes, 16) >>> 0;
+      if (!sPtr) throw new Error('MapBlood WASM memory allocation failed');
+    }
+    return sPtr;
+  };
+  const each = (fn, zoom) => ps => {
+    for (let i = 0; i < ps.length; i += 2) [ps[i], ps[i + 1]] = fn(ps[i], ps[i + 1], zoom);
+  };
+  const batch = (name, pairs, args, single) => {
+    if (typeof ex[name] === 'function') {
+      const p = scratch(pairs.byteLength);
+      const view = new Float64Array(ex.memory.buffer, p, pairs.length);
+      view.set(pairs);
+      ex[name](p, pairs.length, ...args);
+      pairs.set(view);
+    } else single(pairs);
+    return pairs;
+  };
+  return {
+    project, unproject,
+    visibleTiles(lon, lat, zoom, w, h) {
+      const n = ex.visible_tiles(lon, lat, zoom, w, h, ptr, 4096), b = buf();
+      return Array.from({ length: n }, (_, i) => [b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
+    },
+    projectBatch: (pairs, zoom) => batch('project_batch', pairs, [zoom], each(project, zoom)),
+    unprojectBatch: (pairs, zoom) => batch('unproject_batch', pairs, [zoom], each(unproject, zoom)),
+    toScreenBatch: (pairs, center, zoom, scale, w, h) =>
+      batch('to_screen', pairs, [center[0], center[1], zoom, scale, w, h], ps => {
+        const [cx, cy] = project(center[0], center[1], zoom);
+        for (let i = 0; i < ps.length; i += 2) {
+          const [x, y] = project(ps[i], ps[i + 1], zoom);
+          ps[i] = w / 2 + (x - cx) * scale; ps[i + 1] = h / 2 + (y - cy) * scale;
+        }
+      }),
+    // Raw exports + scratch for extras' cluster_keys/heat_splat
+    // wrappers (outside the core size budget).
+    exports: ex, scratch,
+  };
+}
+
+// Display-stretch painters for COG previews (pure; exported for
+// tests/benchmarks). Stay in JS: WASM was not faster with copies.
+// Mask membership via integer table (SCL classes) or Set; null = off.
+function maskLookup(mask, maskValues, maskEnabled) {
+  if (!mask || !maskEnabled) return null;
+  if (maskValues.every(v => Number.isInteger(v) && v >= 0 && v < 65536)) {
+    const table = new Uint8Array(Math.max(...maskValues, 0) + 1);
+    for (const v of maskValues) table[v] = 1;
+    return i => table[mask[i]] === 1;
+  }
+  const set = new Set(maskValues);
+  return i => set.has(mask[i]);
+}
+
+export function paintBand(values, { lo, hi, noData = null, mask = null, maskValues = [], maskEnabled = true, pixels } = {}) {
+  pixels ??= new Uint8ClampedArray(values.length * 4);
+  const ok = maskLookup(mask, maskValues, maskEnabled);
+  const inv = 255 / (hi - lo);
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i], p = i * 4;
+    if (!Number.isFinite(v) || (noData != null && v === noData)) { pixels[p + 3] = 0; continue; }
+    let g = (v - lo) * inv; g = g < 0 ? 0 : g > 255 ? 255 : g;
+    pixels[p] = pixels[p + 1] = pixels[p + 2] = (g + 0.5) | 0;
+    pixels[p + 3] = !ok || ok(i) ? 255 : 0;
+  }
+  return pixels;
+}
+
+export function paintRGB(values, { stretches, gamma = 1, noData = null, mask = null, maskValues = [], maskEnabled = true, pixels } = {}) {
+  const n = values.length / 3;
+  pixels ??= new Uint8ClampedArray(n * 4);
+  const ok = maskLookup(mask, maskValues, maskEnabled);
+  // Gamma via 16k-entry LUT (±1 byte) instead of Math.pow/channel.
+  let lut = null;
+  if (gamma !== 1) {
+    lut = new Uint8ClampedArray(16384);
+    for (let i = 0; i < 16384; i++) lut[i] = Math.round((i / 16383) ** (1 / gamma) * 255);
+  }
+  const top = lut ? 16383 : 255;
+  const lo0 = stretches[0][0], lo1 = stretches[1][0], lo2 = stretches[2][0];
+  const inv0 = top / (stretches[0][1] - lo0), inv1 = top / (stretches[1][1] - lo1),
+    inv2 = top / (stretches[2][1] - lo2);
+  const chan = (v, lo, inv) => {
+    let q = (v - lo) * inv; q = q < 0 ? 0 : q > top ? top : q;
+    return lut ? lut[(q + 0.5) | 0] : (q + 0.5) | 0;
+  };
+  for (let i = 0; i < n; i++) {
+    const p = i * 4, j = i * 3;
+    const v0 = values[j], v1 = values[j + 1], v2 = values[j + 2];
+    let valid = !ok || ok(i);
+    if (!Number.isFinite(v0) || !Number.isFinite(v1) || !Number.isFinite(v2) ||
+        (noData != null && (v0 === noData || v1 === noData || v2 === noData))) valid = false;
+    pixels[p] = chan(v0, lo0, inv0);
+    pixels[p + 1] = chan(v1, lo1, inv1);
+    pixels[p + 2] = chan(v2, lo2, inv2);
+    pixels[p + 3] = valid ? 255 : 0;
+  }
+  return pixels;
+}
+
+async function pixelsToUrl(pixels, w, h, error) {
+  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+  const blob = await new Promise((resolve, reject) =>
+    canvas.toBlob(b => b ? resolve(b) : reject(new Error(error)), 'image/png'));
+  return URL.createObjectURL(blob);
+}
+
+function pixelIndex(bounds, w, h, lon, lat) {
+  if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return -1;
+  const x = Math.min(w - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * w)));
+  const y = Math.min(h - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * h)));
+  return y * w + x;
 }
 
 const VS = `attribute vec2 p; attribute vec2 uv; varying vec2 v;
@@ -42,9 +158,8 @@ const FS_TEX = `precision mediump float; varying vec2 v; uniform sampler2D t; un
 void main(){ vec4 c=texture2D(t,v); gl_FragColor=vec4(c.rgb,c.a*a); }`;
 const FS_COL = `precision mediump float; uniform vec4 c;
 void main(){ gl_FragColor=c; }`;
-const FS_RGB = `precision mediump float; varying vec2 v; uniform sampler2D t; uniform float opacity; void main(){ vec4 s=texture2D(t,v); gl_FragColor=vec4(s.rgb,s.a*opacity); }`;
-const FS_RASTER = `precision mediump float; varying vec2 v; uniform sampler2D t; uniform float opacity; uniform vec3 lowColor; uniform vec3 midColor; uniform vec3 highColor;
-void main(){ vec4 s=texture2D(t,v); if(s.a<0.01) discard; float q=s.r; vec3 c=q<0.5?mix(lowColor,midColor,q*2.0):mix(midColor,highColor,(q-0.5)*2.0); gl_FragColor=vec4(c,s.a*opacity); }`;
+const FS_RASTER = `precision mediump float; varying vec2 v; uniform sampler2D t; uniform float a; uniform vec3 lowColor; uniform vec3 midColor; uniform vec3 highColor;
+void main(){ vec4 s=texture2D(t,v); if(s.a<0.01) discard; float q=s.r; vec3 c=q<0.5?mix(lowColor,midColor,q*2.0):mix(midColor,highColor,(q-0.5)*2.0); gl_FragColor=vec4(c,s.a*a); }`;
 
 function program(gl, fs) {
   const sh = (type, src) => {
@@ -58,6 +173,17 @@ function program(gl, fs) {
   gl.linkProgram(pr);
   if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(`MapBlood shader link failed: ${gl.getProgramInfoLog(pr)}`);
   return pr;
+}
+
+function uploadTexture(gl, image) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
 }
 
 export function utmToLonLat(easting, northing, zone, northernHemisphere = true) {
@@ -84,8 +210,7 @@ export function utmToLonLat(easting, northing, zone, northernHemisphere = true) 
   return [centralMeridian + lon*180/Math.PI, lat*180/Math.PI];
 }
 
-// Lazily load an optional adapter dependency, with an error that says
-// exactly how to provide it instead of a bare module-resolution failure.
+// Lazily load an optional adapter dependency with a helpful error.
 async function loadAdapter(name) {
   try {
     return name === 'geotiff' ? await import('geotiff') : await import('pmtiles');
@@ -177,10 +302,9 @@ export function validateRgbBands(bands = [0, 1, 2], ranges) {
   return { bands: [...bands], ranges: ranges?.map(r => r && [...r]) };
 }
 
-// Validate and normalise a CapillaryCube manifest: a named variable with
-// date-indexed COG frames, an optional SCL-style mask band and an
-// optional uncertainty COG (global, or per frame). Relative frame URLs
-// resolve against `baseUrl` (the manifest URL) when given.
+// Validate/normalise a CapillaryCube manifest (variable, date-indexed
+// COG frames, optional mask + uncertainty). Relative URLs resolve
+// against `baseUrl` when given.
 export function parseCapillaryCube(manifest, baseUrl) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
     throw new TypeError('CapillaryCube manifest must be a JSON object');
@@ -228,6 +352,12 @@ export function parseCapillaryCube(manifest, baseUrl) {
     uncertaintyBand: uncertainty?.band ?? 0,
     attribution: manifest.attribution ?? null, bounds: manifest.bounds ?? null
   };
+}
+
+function sortedFrames(frames) {
+  if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))
+    throw new TypeError('frames must be a non-empty array of {date, url}');
+  return [...frames].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 // Lon/lat bounds of a GeoTIFF image for the CRSs MapBlood renders.
@@ -284,22 +414,32 @@ export class MapBlood {
     canvas.setAttribute('dir', this.dir); canvas.setAttribute('lang', this.locale);
     this.gl = canvas.getContext('webgl', { antialias: true });
     if (!this.gl) throw new Error('WebGL is unavailable');
-    const gl = this.gl;
-    this.progTex = program(gl, FS_TEX);
-    this.progCol = program(gl, FS_COL);
-    this.progRaster = program(gl, FS_RASTER);
-    this.progRGB = program(gl, FS_RGB);
+    this._makePrograms();
     this.rasters = new Map(); this.rasterSequence = 0;
-    this.vbo = gl.createBuffer();
     this.vel = [0, 0]; this.drag = null; this.dirty = true;
     this.bindInput();
     this.resize();
     this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
     this.resizeObserver?.observe(canvas);
     this._contextLost = event => { event.preventDefault(); this.contextLost = true; if (this.raf != null) cancelAnimationFrame(this.raf); this.raf = null; };
-    this._contextRestored = () => { this.contextLost = false; this.progTex = program(this.gl, FS_TEX); this.progCol = program(this.gl, FS_COL); this.progRaster = program(this.gl, FS_RASTER); this.progRGB = program(this.gl, FS_RGB); this.vbo = this.gl.createBuffer(); for (const t of this.tiles.values()) { t.ready = false; t.tex = null; t.cancelled = false; if (t.image) t.image.src = t.image.src; } for (const r of this.rasters.values()) { r.texture = null; if (r.image) r.image.src = r.image.src; } this.dirty = true; this.schedule(); };
+    this._contextRestored = () => { this.contextLost = false; this._makePrograms(); for (const t of this.tiles.values()) { t.ready = false; t.tex = null; t.cancelled = false; if (t.image) t.image.src = t.image.src; } for (const r of this.rasters.values()) { r.texture = null; if (r.image) r.image.src = r.image.src; } this.dirty = true; this.schedule(); };
     canvas.addEventListener('webglcontextlost', this._contextLost);
     canvas.addEventListener('webglcontextrestored', this._contextRestored);
+  }
+
+  _makePrograms() {
+    const gl = this.gl;
+    this.progTex = program(gl, FS_TEX);
+    this.progCol = program(gl, FS_COL);
+    this.progRaster = program(gl, FS_RASTER);
+    this.progRGB = this.progTex;
+    this.vbo = gl.createBuffer();
+    const loc = (prog, names) => Object.fromEntries(names.map(n =>
+      [n, n === 'p' || n === 'uv' ? gl.getAttribLocation(prog, n) : gl.getUniformLocation(prog, n)]));
+    this.locTex = loc(this.progTex, ['p', 'uv', 't', 'a']);
+    this.locCol = loc(this.progCol, ['p', 'c']);
+    this.locRaster = loc(this.progRaster, ['p', 'uv', 't', 'a', 'lowColor', 'midColor', 'highColor']);
+    this.locRGB = this.locTex;
   }
 
   resize() {
@@ -377,38 +517,27 @@ export class MapBlood {
     const noData = image.getGDALNoData?.();
     if (lo === undefined || hi === undefined) {
       lo = Infinity; hi = -Infinity;
-      for (const v of values) if (Number.isFinite(v) && (noData == null || v !== noData)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      for (let i = 0; i < values.length; i++) { const v = values[i]; if (Number.isFinite(v) && (noData == null || v !== noData)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
       if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo === hi) throw new Error('COG band has no finite value range');
     }
-    const pixels = new Uint8ClampedArray(outWidth * outHeight * 4);
-    for (let i = 0; i < values.length; i++) {
-      const v = values[i], p = i * 4;
-      if (!Number.isFinite(v) || (noData != null && v === noData)) { pixels[p + 3] = 0; continue; }
-      pixels[p] = Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 255);
-      pixels[p + 1] = pixels[p]; pixels[p + 2] = pixels[p];
-      pixels[p + 3] = !maskEnabled || maskValues.includes(mask[i]) ? 255 : 0;
-    }
-    const canvas = document.createElement('canvas'); canvas.width = outWidth; canvas.height = outHeight;
-    canvas.getContext('2d').putImageData(new ImageData(pixels, outWidth, outHeight), 0, 0);
-    const blob = await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('COG preview encoding failed')), 'image/png'));
-    const objectUrl = URL.createObjectURL(blob);
+    const pixels = paintBand(values, { lo, hi, noData, mask, maskValues, maskEnabled });
+    const objectUrl = await pixelsToUrl(pixels, outWidth, outHeight, 'COG preview encoding failed');
     const previewUrls = new Set([objectUrl]);
     let layer;
     try { layer = this.addRasterLayer({ id, url: objectUrl, bounds, opacity, valueRange: [lo, hi], colors, onError }); }
     catch (error) { URL.revokeObjectURL(objectUrl); throw error; }
     const sample = (lon, lat) => {
-      if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
-      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
-      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
-      const v = values[y * outWidth + x];
-      if (!Number.isFinite(v) || (noData != null && v === noData) || (maskEnabled && !maskValues.includes(mask[y * outWidth + x]))) return null;
-      return { id: layer.id, lon, lat, value: v, band, maskValue: mask ? mask[y * outWidth + x] : null, date: options.date || null };
+      const i = pixelIndex(bounds, outWidth, outHeight, lon, lat);
+      if (i < 0) return null;
+      const v = values[i];
+      if (!Number.isFinite(v) || (noData != null && v === noData) || (maskEnabled && !maskValues.includes(mask[i]))) return null;
+      return { id: layer.id, lon, lat, value: v, band, maskValue: mask ? mask[i] : null, date: options.date || null };
     };
     const pointInRing = (x, y, ring) => {
       let inside = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const a = ring[i], b = ring[j];
-        if (((a[1] > y) !== (b[1] > y)) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+      for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1];
+        if (((ay > y) !== (by > y)) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
       }
       return inside;
     };
@@ -417,11 +546,16 @@ export class MapBlood {
       if (!geom || !['Polygon','MultiPolygon'].includes(geom.type)) throw new TypeError('zonalStats expects a GeoJSON Polygon or MultiPolygon');
       const polygons = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
       let min = Infinity, max = -Infinity, mean = 0, m2 = 0, count = 0;
+      const maskOk = maskEnabled && mask ? new Set(maskValues) : null;
       for (const polygon of polygons) {
-        const outer = polygon[0];
-        if (!Array.isArray(outer) || outer.length < 4) continue;
-        const west = Math.min(...outer.map(p=>p[0])), east = Math.max(...outer.map(p=>p[0]));
-        const south = Math.min(...outer.map(p=>p[1])), north = Math.max(...outer.map(p=>p[1]));
+        if (!Array.isArray(polygon[0]) || polygon[0].length < 4) continue;
+        const rings = polygon.map(ring => Float64Array.from(ring.flat()));
+        const outer = rings[0];
+        let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
+        for (let i = 0; i < outer.length; i += 2) {
+          if (outer[i] < west) west = outer[i]; if (outer[i] > east) east = outer[i];
+          if (outer[i + 1] < south) south = outer[i + 1]; if (outer[i + 1] > north) north = outer[i + 1];
+        }
         const x0 = Math.max(0, Math.floor((west-bounds[0])/(bounds[2]-bounds[0])*outWidth));
         const x1 = Math.min(outWidth-1, Math.ceil((east-bounds[0])/(bounds[2]-bounds[0])*outWidth));
         const y0 = Math.max(0, Math.floor((bounds[3]-north)/(bounds[3]-bounds[1])*outHeight));
@@ -429,10 +563,10 @@ export class MapBlood {
         for (let y=y0; y<=y1; y++) for (let x=x0; x<=x1; x++) {
           const lon = bounds[0] + (x+0.5)/outWidth*(bounds[2]-bounds[0]);
           const lat = bounds[3] - (y+0.5)/outHeight*(bounds[3]-bounds[1]);
-          if (!pointInRing(lon,lat,outer) || polygon.slice(1).some(hole=>pointInRing(lon,lat,hole))) continue;
+          if (!pointInRing(lon,lat,outer) || rings.slice(1).some(hole=>pointInRing(lon,lat,hole))) continue;
           const v = values[y*outWidth+x];
-          if (!Number.isFinite(v) || (noData != null && v === noData) || (maskEnabled && !maskValues.includes(mask[y*outWidth+x]))) continue;
-          count++; min=Math.min(min,v); max=Math.max(max,v);
+          if (!Number.isFinite(v) || (noData != null && v === noData) || (maskOk && !maskOk.has(mask[y*outWidth+x]))) continue;
+          count++; if (v<min) min=v; if (v>max) max=v;
           const delta=v-mean; mean+=delta/count; m2+=delta*(v-mean);
         }
       }
@@ -444,20 +578,17 @@ export class MapBlood {
     layer.setMaskEnabled = async enabled => {
       if (!mask) throw new Error('this COG layer has no mask band');
       maskEnabled = Boolean(enabled);
-      for (let i=0;i<values.length;i++) pixels[i*4+3] = (!Number.isFinite(values[i]) || (noData != null && values[i] === noData) || (maskEnabled && !maskValues.includes(mask[i]))) ? 0 : 255;
-      const previewCanvas=document.createElement('canvas');previewCanvas.width=outWidth;previewCanvas.height=outHeight;
-      previewCanvas.getContext('2d').putImageData(new ImageData(pixels,outWidth,outHeight),0,0);
-      const nextBlob=await new Promise((resolve,reject)=>previewCanvas.toBlob(b=>b?resolve(b):reject(new Error('COG mask preview encoding failed')),'image/png'));
-      const nextUrl=URL.createObjectURL(nextBlob);previewUrls.add(nextUrl);layer.setUrl(nextUrl);return maskEnabled;
+      paintBand(values, { lo, hi, noData, mask, maskValues, maskEnabled, pixels });
+      const nextUrl=await pixelsToUrl(pixels,outWidth,outHeight,'COG mask preview encoding failed');
+      previewUrls.add(nextUrl);layer.setUrl(nextUrl);return maskEnabled;
     };
     layer.remove = () => { remove(); for (const previewUrl of previewUrls) URL.revokeObjectURL(previewUrl); previewUrls.clear(); };
     layer.metadata = { width, height, previewWidth: outWidth, previewHeight: outHeight, band, maskBand: maskBand ?? null, maskValues: maskBand === undefined ? null : [...maskValues], valueRange: [lo, hi], bounds, crs, profileBands: profileBands ? [...profileBands] : null };
     // Spectral profile of one pixel across `profileBands` (preview grid).
     layer.spectralProfile = (lon, lat) => {
-      if (!profileValues || lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
-      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
-      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
-      const i = y * outWidth + x;
+      if (!profileValues) return null;
+      const i = pixelIndex(bounds, outWidth, outHeight, lon, lat);
+      if (i < 0) return null;
       if (maskEnabled && mask && !maskValues.includes(mask[i])) return null;
       const pts = profileBands.map((b, k) => ({ band: b, value: profileValues[i * profileBands.length + k] }))
         .filter(pt => Number.isFinite(pt.value) && (noData == null || pt.value !== noData));
@@ -508,33 +639,17 @@ export class MapBlood {
       let lo = Infinity, hi = -Infinity;
       for (let i = channel; i < values.length; i += 3) {
         const v = values[i];
-        if (Number.isFinite(v) && (noData == null || v !== noData)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        if (Number.isFinite(v) && (noData == null || v !== noData)) { if (v < lo) lo = v; if (v > hi) hi = v; }
       }
       if (!Number.isFinite(lo) || lo === hi) throw new Error(`COG band ${band} has no finite value range`);
       return [lo, hi];
     });
     let maskEnabled = maskBand !== undefined;
     const pixels = new Uint8ClampedArray(outWidth * outHeight * 4);
-    const paint = () => {
-      for (let i = 0, n = outWidth * outHeight; i < n; i++) {
-        const p = i * 4;
-        let valid = !maskEnabled || maskValues.includes(mask[i]);
-        for (let c = 0; c < 3; c++) {
-          const v = values[i * 3 + c], [lo, hi] = stretches[c];
-          if (!Number.isFinite(v) || (noData != null && v === noData)) valid = false;
-          const q = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
-          pixels[p + c] = Math.round((gamma === 1 ? q : q ** (1 / gamma)) * 255);
-        }
-        pixels[p + 3] = valid ? 255 : 0;
-      }
-    };
+    const paint = () => paintRGB(values,
+      { stretches, gamma, noData, mask, maskValues, maskEnabled, pixels });
     paint();
-    const encode = async () => {
-      const canvas = document.createElement('canvas'); canvas.width = outWidth; canvas.height = outHeight;
-      canvas.getContext('2d').putImageData(new ImageData(pixels, outWidth, outHeight), 0, 0);
-      const blob = await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('RGB composite encoding failed')), 'image/png'));
-      return URL.createObjectURL(blob);
-    };
+    const encode = () => pixelsToUrl(pixels, outWidth, outHeight, 'RGB composite encoding failed');
     const objectUrl = await encode();
     const previewUrls = new Set([objectUrl]);
     let layer;
@@ -546,10 +661,8 @@ export class MapBlood {
       bands: [...bands], ranges: stretches, gamma, maskBand: maskBand ?? null,
       maskValues: maskBand === undefined ? null : [...maskValues], bounds, crs };
     layer.inspect = (lon, lat) => {
-      if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return null;
-      const x = Math.min(outWidth - 1, Math.max(0, Math.floor((lon - bounds[0]) / (bounds[2] - bounds[0]) * outWidth)));
-      const y = Math.min(outHeight - 1, Math.max(0, Math.floor((bounds[3] - lat) / (bounds[3] - bounds[1]) * outHeight)));
-      const i = y * outWidth + x;
+      const i = pixelIndex(bounds, outWidth, outHeight, lon, lat);
+      if (i < 0) return null;
       const bandValues = [values[i * 3], values[i * 3 + 1], values[i * 3 + 2]];
       if (bandValues.some(v => !Number.isFinite(v) || (noData != null && v === noData)) ||
           (maskEnabled && !maskValues.includes(mask[i]))) return null;
@@ -571,9 +684,7 @@ export class MapBlood {
     return layer;
   }
 
-  // CapillaryCube manifest adapter: one variable, date-indexed COG
-  // frames, optional SCL mask and optional uncertainty COG shown beside
-  // the value layer. `manifest` is the parsed object or a URL to fetch.
+  // CapillaryCube adapter; `manifest` is an object or a URL to fetch.
   async addCapillaryCube(manifest, options = {}) {
     let baseUrl = options.baseUrl;
     if (typeof manifest === 'string') {
@@ -625,10 +736,7 @@ export class MapBlood {
   }
 
   async addCOGSeries(options = {}) {
-    const frames = options.frames;
-    if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))
-      throw new TypeError('frames must be a non-empty array of {date, url}');
-    const sorted = [...frames].sort((a,b) => a.date.localeCompare(b.date));
+    const sorted = sortedFrames(options.frames);
     if (new Set(sorted.map(f => f.date)).size !== sorted.length) throw new Error('COG series dates must be unique');
     const baseId = options.id || 'cog-series';
     let current = await this.addCOGLayer({ ...options, ...sorted[0], id: `${baseId}-${sorted[0].date}` });
@@ -659,13 +767,7 @@ export class MapBlood {
     let right;
     try { right = await this.addCOGLayer({ ...shared, ...after, id: after.id || `${shared.id || 'cog-compare'}-after` }); }
     catch (error) { left.remove(); throw error; }
-    const apply = value => {
-      if (!Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('position must be between 0 and 1');
-      this.rasters.get(left.id).clip = [0, value]; this.rasters.get(right.id).clip = [value, 1];
-      this.dirty = true; this.schedule(); return value;
-    };
-    apply(position);
-    return { before:left, after:right, setPosition:apply, remove:()=>{left.remove();right.remove();} };
+    return this._compareHandle(left, right, position);
   }
 
   async searchSTAC(endpoint, query = {}) {
@@ -741,26 +843,17 @@ export class MapBlood {
     this._clearTiles();
   }
 
-  // Use a WMS 1.3.0 / 1.1.1 GetMap service (EPSG:3857) as the basemap.
-  setWMS(options = {}) {
-    buildWmsTileUrl(options, 0, 0, 0); // validate before touching the map
+  // WMS 1.3.0/1.1.1 (EPSG:3857) or WMTS basemap via a tile-URL builder.
+  _setTileBuilder(build, options) {
+    build(options, 0, 0, 0); // validate before touching the map
     this.tileUrl = options.url; this.tileProvider = null;
-    this.tileUrlBuilder = (z, x, y) => buildWmsTileUrl(options, z, x, y);
+    this.tileUrlBuilder = (z, x, y) => build(options, z, x, y);
     if (options.attribution) this.attribution = options.attribution;
     this._clearTiles();
     return this;
   }
-
-  // Use a WMTS service as the basemap: RESTful {z}/{x}/{y} template or
-  // KVP GetTile endpoint with layer + tileMatrixSet.
-  setWMTS(options = {}) {
-    buildWmtsTileUrl(options, 0, 0, 0); // validate before touching the map
-    this.tileUrl = options.url; this.tileProvider = null;
-    this.tileUrlBuilder = (z, x, y) => buildWmtsTileUrl(options, z, x, y);
-    if (options.attribution) this.attribution = options.attribution;
-    this._clearTiles();
-    return this;
-  }
+  setWMS(options = {}) { return this._setTileBuilder(buildWmsTileUrl, options); }
+  setWMTS(options = {}) { return this._setTileBuilder(buildWmtsTileUrl, options); }
 
   // Custom tile source: async (z, x, y) => Blob. Used by offline tile
   // packs (see extras.js); returning/rejecting marks the tile failed.
@@ -815,15 +908,9 @@ export class MapBlood {
       if ((parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') && parsedUrl.origin !== location.origin) image.crossOrigin = 'anonymous';
       image.onload = () => {
         if (this.destroyed || !this.rasters.has(id) || layer.image !== image) return;
-        const gl = this.gl, texture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        const previousTexture = layer.texture; layer.texture = texture;
-        if (previousTexture) gl.deleteTexture(previousTexture);
+        const previousTexture = layer.texture;
+        layer.texture = uploadTexture(this.gl, image);
+        if (previousTexture) this.gl.deleteTexture(previousTexture);
         layer.width = image.naturalWidth; layer.height = image.naturalHeight;
         try {
           const canvas = document.createElement('canvas'); canvas.width = layer.width; canvas.height = layer.height;
@@ -843,11 +930,9 @@ export class MapBlood {
       inspect: (lon, lat) => {
         if (!Number.isFinite(lon) || !Number.isFinite(lat)) throw new TypeError('coordinates must be finite');
         if (!layer.imageData) return null;
-        const [west, south, east, north] = layer.bounds;
-        if (lon < west || lon > east || lat < south || lat > north) return null;
-        const x = Math.min(layer.width - 1, Math.max(0, Math.floor((lon - west) / (east - west) * layer.width)));
-        const y = Math.min(layer.height - 1, Math.max(0, Math.floor((north - lat) / (north - south) * layer.height)));
-        const offset = (y * layer.width + x) * 4, pixel = layer.imageData.data;
+        const i = pixelIndex(layer.bounds, layer.width, layer.height, lon, lat);
+        if (i < 0) return null;
+        const offset = i * 4, pixel = layer.imageData.data;
         if (pixel[offset + 3] === 0) return null;
         const normalized = pixel[offset] / 255;
         return { id, lon, lat, normalized, value: layer.valueRange[0] + normalized * (layer.valueRange[1] - layer.valueRange[0]), pixel: [pixel[offset], pixel[offset+1], pixel[offset+2], pixel[offset+3]] };
@@ -856,27 +941,27 @@ export class MapBlood {
     };
   }
 
-  addRasterCompare(options) {
-    const { before, after, position = 0.5, ...shared } = options || {};
-    if (!before?.url || !after?.url) throw new TypeError('before and after must each provide a raster url');
-    if (!Number.isFinite(position) || position < 0 || position > 1) throw new TypeError('position must be between 0 and 1');
-    const left = this.addRasterLayer({ ...shared, ...before, id: before.id || `${shared.id || 'compare'}-before` });
-    const right = this.addRasterLayer({ ...shared, ...after, id: after.id || `${shared.id || 'compare'}-after` });
+  _compareHandle(left, right, position) {
     const apply = value => {
       if (!Number.isFinite(value) || value < 0 || value > 1) throw new TypeError('position must be between 0 and 1');
-      this.rasters.get(left.id).clip = [0, value];
-      this.rasters.get(right.id).clip = [value, 1];
+      this.rasters.get(left.id).clip = [0, value]; this.rasters.get(right.id).clip = [value, 1];
       this.dirty = true; this.schedule(); return value;
     };
     apply(position);
     return { before: left, after: right, setPosition: apply, remove: () => { left.remove(); right.remove(); } };
   }
 
+  addRasterCompare(options) {
+    const { before, after, position = 0.5, ...shared } = options || {};
+    if (!before?.url || !after?.url) throw new TypeError('before and after must each provide a raster url');
+    if (!Number.isFinite(position) || position < 0 || position > 1) throw new TypeError('position must be between 0 and 1');
+    const left = this.addRasterLayer({ ...shared, ...before, id: before.id || `${shared.id || 'compare'}-before` });
+    const right = this.addRasterLayer({ ...shared, ...after, id: after.id || `${shared.id || 'compare'}-after` });
+    return this._compareHandle(left, right, position);
+  }
+
   addRasterSeries(options) {
-    const frames = options?.frames;
-    if (!Array.isArray(frames) || !frames.length || frames.some(f => typeof f.date !== 'string' || typeof f.url !== 'string'))
-      throw new TypeError('frames must be a non-empty array of {date, url}');
-    const sorted = [...frames].sort((a,b) => a.date.localeCompare(b.date));
+    const sorted = sortedFrames(options?.frames);
     const layer = this.addRasterLayer({ ...options, url: sorted[0].url });
     let date = sorted[0].date;
     return { id: layer.id, dates: sorted.map(f => f.date), get date() { return date; },
@@ -901,11 +986,16 @@ export class MapBlood {
   }
 
   positionMarkers() {
-    for (const m of this.markers) {
-      const [x, y] = this.lonLatToScreen(...m.lngLat);
+    const markers = [...this.markers];
+    if (!markers.length) return;
+    const pairs = new Float64Array(markers.length * 2);
+    markers.forEach((m, i) => { pairs[i * 2] = m.lngLat[0]; pairs[i * 2 + 1] = m.lngLat[1]; });
+    this.lonLatToScreenBatch(pairs);
+    markers.forEach((m, i) => {
+      const x = pairs[i * 2], y = pairs[i * 2 + 1];
       m.element.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
       m.element.hidden = x < -40 || y < -40 || x > this.w + 40 || y > this.h + 40;
-    }
+    });
   }
 
   // Uses a second canvas to preserve the existing 2D WebGL context.
@@ -934,12 +1024,7 @@ export class MapBlood {
     this.resizeObserver?.disconnect();
     this.gl.canvas.removeEventListener('webglcontextlost', this._contextLost);
     this.gl.canvas.removeEventListener('webglcontextrestored', this._contextRestored);
-    for (const t of this.tiles.values()) {
-      t.cancelled = true;
-      if (t.image) { t.image.onload = null; t.image.onerror = null; t.image.src = ''; }
-      if (t.objectUrl) URL.revokeObjectURL(t.objectUrl);
-      if (t.tex) this.gl.deleteTexture(t.tex);
-    }
+    this._clearTiles();
     for (const r of this.rasters.values()) {
       if (r.image) { r.image.onload = null; r.image.onerror = null; r.image.src = ''; }
       if (r.texture) this.gl.deleteTexture(r.texture);
@@ -949,17 +1034,31 @@ export class MapBlood {
   }
 
   // Screen pixel -> lon/lat, via the Blood core.
-  screenToLonLat(px, py) {
-    const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
+  _view() {
+    const z = Math.floor(this.zoom);
     const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
+    return [z, 2 ** (this.zoom - z), cx, cy];
+  }
+
+  screenToLonLat(px, py) {
+    const [z, scale, cx, cy] = this._view();
     return this.core.unproject(cx + (px - this.w / 2) / scale, cy + (py - this.h / 2) / scale, z);
   }
 
   lonLatToScreen(lon, lat) {
-    const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
-    const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
+    const [z, scale, cx, cy] = this._view();
     const [x, y] = this.core.project(lon, lat, z);
     return [this.w / 2 + (x - cx) * scale, this.h / 2 + (y - cy) * scale];
+  }
+
+  // Batch (lon,lat) pairs -> screen pixels, in place.
+  lonLatToScreenBatch(pairs) {
+    const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
+    if (this.core.toScreenBatch)
+      return this.core.toScreenBatch(pairs, this.center, z, scale, this.w, this.h);
+    for (let i = 0; i < pairs.length; i += 2)
+      [pairs[i], pairs[i + 1]] = this.lonLatToScreen(pairs[i], pairs[i + 1]);
+    return pairs;
   }
 
   bindInput() {
@@ -1027,8 +1126,7 @@ export class MapBlood {
   }
 
   panBy(dx, dy) {
-    const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
-    const [cx, cy] = this.core.project(this.center[0], this.center[1], z);
+    const [z, scale, cx, cy] = this._view();
     this.center = this.core.unproject(cx - dx / scale, cy - dy / scale, z);
     this.dirty = true; this.schedule(); this.positionMarkers(); this.writeUrlState();
     this.emit('move', { center: [...this.center], zoom: this.zoom });
@@ -1066,14 +1164,7 @@ export class MapBlood {
     img.onload = () => {
       if (t.objectUrl) { URL.revokeObjectURL(t.objectUrl); t.objectUrl = null; }
       if (t.cancelled || this.destroyed) return;
-      const gl = this.gl;
-      t.tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      t.tex = uploadTexture(this.gl, img);
       t.ready = true; t.loadedAt = performance.now(); t.lastUsed = t.loadedAt; this.dirty = true; this.schedule();
     };
     img.onerror = () => { if (t.objectUrl) { URL.revokeObjectURL(t.objectUrl); t.objectUrl = null; } if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({ z, x, y, url: src || this.tileUrl }); this.emit('tileerror', { z, x, y, url: src || this.tileUrl }); };
@@ -1085,15 +1176,6 @@ export class MapBlood {
       }).catch(error => { if (t.cancelled || this.destroyed) return; t.failed = true; this.onTileError?.({z,x,y,url:this.tileUrl,error}); this.emit('tileerror',{z,x,y,url:this.tileUrl,error}); });
     } else img.src = src;
     return t;
-  }
-
-  quad(x, y, size, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
-    const { w, h } = this;
-    const X = px => px / w * 2 - 1, Y = py => 1 - py / h * 2;
-    return new Float32Array([
-      X(x), Y(y), u0, v0, X(x + size), Y(y), u1, v0, X(x), Y(y + size), u0, v1,
-      X(x + size), Y(y), u1, v0, X(x + size), Y(y + size), u1, v1, X(x), Y(y + size), u0, v1,
-    ]);
   }
 
   frame() {
@@ -1110,13 +1192,13 @@ export class MapBlood {
 
     const z = Math.floor(this.zoom), scale = 2 ** (this.zoom - z);
     const size = 256 * scale;
+    const X = px => px / this.w * 2 - 1, Y = py => 1 - py / this.h * 2;
     // Ask the core for tiles at integer zoom, scaled around the centre.
     const tiles = this.core.visibleTiles(this.center[0], this.center[1], z,
       this.w / scale, this.h / scale);
     gl.useProgram(this.progTex);
-    const pLoc = gl.getAttribLocation(this.progTex, 'p');
-    const uvLoc = gl.getAttribLocation(this.progTex, 'uv');
-    gl.uniform1f(gl.getUniformLocation(this.progTex, 'a'), 1);
+    const { p: pLoc, uv: uvLoc, a: aLoc } = this.locTex;
+    gl.uniform1f(aLoc, 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.enableVertexAttribArray(pLoc); gl.enableVertexAttribArray(uvLoc);
     gl.vertexAttribPointer(pLoc, 2, gl.FLOAT, false, 16, 0);
@@ -1140,31 +1222,31 @@ export class MapBlood {
       const alpha = texture === t && this.tileFadeDuration > 0 ? Math.min(1, age / this.tileFadeDuration) : 1;
       if (alpha < 1) { this.dirty = true; this.schedule(); }
       gl.bindTexture(gl.TEXTURE_2D, texture.tex);
-      gl.uniform1f(gl.getUniformLocation(this.progTex, 'a'), alpha);
-      gl.bufferData(gl.ARRAY_BUFFER, this.quad(sx, sy, size, ...uv), gl.DYNAMIC_DRAW);
+      gl.uniform1f(aLoc, alpha);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        X(sx), Y(sy), uv[0], uv[1], X(sx + size), Y(sy), uv[2], uv[1], X(sx), Y(sy + size), uv[0], uv[3],
+        X(sx + size), Y(sy), uv[2], uv[1], X(sx + size), Y(sy + size), uv[2], uv[3], X(sx), Y(sy + size), uv[0], uv[3],
+      ]), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     // Georeferenced raster overlays (single-band colour ramps and RGB composites).
     for (const layer of this.rasters.values()) {
       if (!layer.texture) continue;
-      const rasterProgram = layer.rgb ? this.progRGB : this.progRaster;
-      gl.useProgram(rasterProgram);
-      const rp = gl.getAttribLocation(rasterProgram, 'p'), ruv = gl.getAttribLocation(rasterProgram, 'uv');
-      gl.enableVertexAttribArray(rp); gl.enableVertexAttribArray(ruv);
-      gl.vertexAttribPointer(rp, 2, gl.FLOAT, false, 16, 0);
-      gl.vertexAttribPointer(ruv, 2, gl.FLOAT, false, 16, 8);
-      gl.uniform1i(gl.getUniformLocation(rasterProgram, 't'), 0);
-      if (layer.rgb) gl.uniform1f(gl.getUniformLocation(rasterProgram, 'opacity'), layer.opacity);
-      else {
-        gl.uniform1f(gl.getUniformLocation(rasterProgram, 'opacity'), layer.opacity);
+      const loc = layer.rgb ? this.locRGB : this.locRaster;
+      gl.useProgram(layer.rgb ? this.progRGB : this.progRaster);
+      gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.uv);
+      gl.vertexAttribPointer(loc.p, 2, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 16, 8);
+      gl.uniform1i(loc.t, 0);
+      gl.uniform1f(loc.a, layer.opacity);
+      if (!layer.rgb)
         for (const [name, color] of [['lowColor',layer.colors[0]],['midColor',layer.colors[1]],['highColor',layer.colors[2]]])
-          gl.uniform3fv(gl.getUniformLocation(rasterProgram, name), color);
-      }
+          gl.uniform3fv(loc[name], color);
       const [west, south, east, north] = layer.bounds;
       const nw = this.lonLatToScreen(west, north), ne = this.lonLatToScreen(east, north);
       const sw = this.lonLatToScreen(west, south), se = this.lonLatToScreen(east, south);
-      const pos = p => [p[0] / this.w * 2 - 1, 1 - p[1] / this.h * 2];
+      const pos = p => [X(p[0]), Y(p[1])];
       const a = pos(nw), b = pos(ne), c = pos(sw), d = pos(se);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
@@ -1183,19 +1265,22 @@ export class MapBlood {
     // GeoJSON lines and points.
     gl.disableVertexAttribArray(uvLoc);
     gl.useProgram(this.progCol);
-    const cpLoc = gl.getAttribLocation(this.progCol, 'p');
-    gl.enableVertexAttribArray(cpLoc);
-    gl.vertexAttribPointer(cpLoc, 2, gl.FLOAT, false, 8, 0);
-    const X = px => px / this.w * 2 - 1, Y = py => 1 - py / this.h * 2;
+    gl.enableVertexAttribArray(this.locCol.p);
+    gl.vertexAttribPointer(this.locCol.p, 2, gl.FLOAT, false, 8, 0);
     for (const f of this.features) {
       const g = f.geometry; if (!g) continue;
       if (g.type === 'LineString' || g.type === 'Polygon') {
         const ring = g.type === 'Polygon' ? g.coordinates[0] : g.coordinates;
-        const pts = [];
-        for (const [lon, lat] of ring) { const [sx, sy] = this.lonLatToScreen(lon, lat); pts.push(X(sx), Y(sy)); }
-        gl.uniform4f(gl.getUniformLocation(this.progCol, 'c'), 1, 0.25, 0.3, 0.95);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.DYNAMIC_DRAW);
-        gl.drawArrays(g.type === 'Polygon' ? gl.LINE_LOOP : gl.LINE_STRIP, 0, pts.length / 2);
+        if (!this._batch || this._batch.length < ring.length * 2)
+          this._batch = new Float64Array(ring.length * 2);
+        const pairs = this._batch.subarray(0, ring.length * 2);
+        ring.forEach(([lon, lat], i) => { pairs[i * 2] = lon; pairs[i * 2 + 1] = lat; });
+        this.lonLatToScreenBatch(pairs);
+        const pts = new Float32Array(pairs.length);
+        for (let i = 0; i < pairs.length; i += 2) { pts[i] = X(pairs[i]); pts[i + 1] = Y(pairs[i + 1]); }
+        gl.uniform4f(this.locCol.c, 1, 0.25, 0.3, 0.95);
+        gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
+        gl.drawArrays(g.type === 'Polygon' ? gl.LINE_LOOP : gl.LINE_STRIP, 0, ring.length);
       } else if (g.type === 'Point') {
         const [sx, sy] = this.lonLatToScreen(g.coordinates[0], g.coordinates[1]);
         const r = 6, pts = [];
@@ -1203,7 +1288,7 @@ export class MapBlood {
           const a = i / 24 * Math.PI * 2;
           pts.push(X(sx), Y(sy), X(sx + Math.cos(a) * r), Y(sy + Math.sin(a) * r));
         }
-        gl.uniform4f(gl.getUniformLocation(this.progCol, 'c'), 1, 0.25, 0.3, 1);
+        gl.uniform4f(this.locCol.c, 1, 0.25, 0.3, 1);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.DYNAMIC_DRAW);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, pts.length / 2);
       }

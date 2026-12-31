@@ -1,4 +1,4 @@
-import type { GeoJSONFeature } from './index.d.ts';
+import type { GeoJSONFeature, MapBloodCore } from './index.d.ts';
 export interface LocaleStrings { dir: 'ltr' | 'rtl'; [key: string]: string }
 export declare const LOCALES: Record<'en' | 'fa', LocaleStrings>;
 export declare function localeStrings(locale?: string): LocaleStrings;
@@ -9,9 +9,10 @@ export declare function pointsFromGeoJSON(data: unknown): MapPoint[];
 export declare function parseCSV(text: string, options?: { delimiter?: string }): { headers: string[]; rows: Array<Record<string, string>> };
 export declare function csvToGeoJSON(text: string, options?: { delimiter?: string; lonColumn?: string; latColumn?: string }): { type: 'FeatureCollection'; features: GeoJSONFeature[]; skipped: number; lonColumn: string; latColumn: string };
 export interface Cluster { isCluster: boolean; count: number; lon: number; lat: number; x: number; y: number; points: MapPoint[] }
-export declare function clusterPoints(points: MapPoint[], project: (lon: number, lat: number) => [number, number], options?: { radius?: number; minPoints?: number }): Cluster[];
-export declare function heatmapIntensity(points: MapPoint[], project: (lon: number, lat: number) => [number, number], options: { width: number; height: number; radius?: number; weight?: string | ((p: MapPoint) => number) }): { data: Float32Array; max: number; width: number; height: number };
+export declare function clusterPoints(points: MapPoint[], project: (lon: number, lat: number) => [number, number], options?: { radius?: number; minPoints?: number; core?: MapBloodCore; batchProject?: (pairs: Float64Array) => Float64Array }): Cluster[];
+export declare function heatmapIntensity(points: MapPoint[], project: (lon: number, lat: number) => [number, number], options: { width: number; height: number; radius?: number; weight?: string | ((p: MapPoint) => number); core?: MapBloodCore; batchProject?: (pairs: Float64Array) => Float64Array }): { data: Float32Array; max: number; width: number; height: number };
 export declare function heatColor(q: number): [number, number, number, number];
+export declare function heatRamp(grid: Float32Array, max: number, opacity?: number): Uint8ClampedArray;
 export declare function haversine(a: [number, number], b: [number, number]): number;
 export declare function pathLength(coords: Array<[number, number]>): number;
 export declare function polygonArea(coords: Array<[number, number]>): number;

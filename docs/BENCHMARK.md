@@ -173,3 +173,71 @@ python3 measure.py --leaflet-version X.Y.Z --maplibre-version X.Y.Z
 The script downloads only from unpkg/npm registry (free, keyless), reads
 `../mapblood/demo/` without writing to it, and runs MapBlood's existing
 `node test/core.test.mjs` for the timing.
+
+## Blood-core batch migration (2026-12-31, branch `feat-blood-core`)
+
+Hot JS paths were profiled and migrated to the Blood/WASM core where
+measurement justified it; the rest were optimized in JS instead.
+Reproduce with `node scripts/bench-core.mjs` (deterministic seeded
+data, interleaved reps, median; "before" is the pre-change code
+embedded in the script, "after" is the shipped path). Run below:
+Node v24.22.1, linux/x64, this VM. Absolute numbers are
+machine-dependent and vary ~10% run to run; ratios are the point.
+
+| Case | Before (ms) | After (ms) | Speedup |
+|---|---:|---:|---:|
+| toScreen 50k vertices (frame GeoJSON path) | 17.27 | 2.63 | 6.6× |
+| project+unproject 50k pairs | 17.81 | 5.13 | 3.5× |
+| cluster 20k points (per-frame overlay redraw) | 27.56 | 5.79 | 4.8× |
+| heat splat 5k pts -> 800×450 grid | 250.44 | 27.14 | 9.2× |
+| heat splat JS fallback only (separable, no core) | 46.96 | 27.57 | 1.7× |
+| heat ramp 800×450 grid -> RGBA | 116.37 | 3.31 | 35.2× |
+| paint single band 2048² masked (JS, optimized) | 157.56 | 85.99 | 1.8× |
+| range scan 2048² (auto-stretch) | 75.30 | 11.76 | 6.4× |
+| paint RGB 2048² gamma=2.2 masked (JS LUT) | 893.65 | 163.35 | 5.5× |
+| terrain mesh+LOD 256² hillshade (JS, preallocated) | 43.02 | 13.33 | 3.2× |
+| geodesic path+area 10k vertices (unchanged JS) | 0.93 | 0.76 | 1.2× |
+
+What moved to Blood (`pkg/core/core.blood`, shared-buffer ABI):
+`project_batch`, `unproject_batch`, `to_screen` (in-place f64 pairs;
+the old frame path made two WASM calls per GeoJSON vertex and
+recomputed the centre each time), `cluster_keys` (packed f64 cell
+keys; grouping/centroids stay in JS), and `heat_splat` (separable
+Gaussian: exp only for row/column weights). JS fallbacks cover older
+`core.wasm` builds without the batch exports (per-point projection,
+separable JS splat, JS cell keys) and are tested for equivalence.
+
+What was prototyped in Blood and **dropped** because it did not beat
+optimized JS once copy-in/out was counted (same machine/data):
+COG paint single-band (151 ms WASM vs 81 ms optimized JS), RGB gamma
+paint (1,192 ms WASM `pow` vs 102 ms JS LUT; 356 ms even with a
+host-built LUT), heat colour ramp (24 ms WASM vs 4.7 ms JS 256-LUT),
+range scan (12.4 ms WASM vs 12.3 ms plain JS loop), terrain
+mesh+LOD (20.7 ms WASM vs 17.6 ms preallocated JS), geodesic
+path+area (0.96 ms WASM vs ~1.3 ms JS at 10k vertices — real but
+tiny-n in practice and not worth the bytes). Zonal stats in WASM
+was 1.8× (31 vs 56 ms at 1024²/64-vertex ring) but cost ~1.1 KB
+gzip the budget did not have; the JS version got flat-ring/Set
+optimizations instead. Those paths were optimized in JS: gamma LUT,
+mask integer table, plain range loops, separable splat fallback,
+heat-ramp LUT, preallocated terrain buffers (bit-identical output,
+verified against the previous implementation).
+
+Build: Blood 0.0.23 (pinned in `workspace.blood`; 0.0.25/0.0.26
+build but produce larger WASM). `--opt z` instead of `--opt 2`:
+equal measured speed on the batch paths, ~1.9 KB less gzip, which
+is what makes the budget fit. Core payload after the change
+(`npm run check:size`): `mapblood.js` 20,422 B + `core.wasm`
+10,263 B = **30,685 B gzip** of the 30,720 B budget (was 28,443 B
+before; the growth is the batch ABI + wiring, partly offset by
+dedup in the host). Extras grew to 14,500 B gzip (optional, outside
+the budget) carrying the cluster/heat core wrappers.
+
+Caveats: Node/V8 numbers, not browser/mobile; WASM math-library
+`exp`/`pow` are slower than V8's, which is exactly why several
+migrations were dropped — a browser with different JIT/libm
+balance could flip borderline cases (paint, terrain). The
+per-frame `visible_tiles`+`project` raw-export micro-bench in
+`test/core.test.mjs` remains ~0.6–0.7 µs/frame; through the JS
+wrapper (array allocation per call) `bench-core.mjs` measures
+~3.4 µs/frame. Neither is a frame-time bottleneck.

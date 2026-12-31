@@ -1,15 +1,25 @@
 namespace core
 
-// MapBlood core: Web-Mercator projection and visible-tile enumeration,
-// compiled from Blood to WebAssembly. The JS host owns the canvas, the
-// tile cache and WebGL; this module owns the map math so the same code
-// can later run natively inside Capillary-side tooling.
+// MapBlood core: Web-Mercator projection, visible-tile enumeration and
+// batch map math, compiled from Blood to WebAssembly. The JS host owns
+// the canvas, the tile cache and WebGL; this module owns the math so
+// the same code can later run natively inside Capillary-side tooling.
 //
-// Buffer contract (Float64Array owned by JS):
-//   visible_tiles writes 4 numbers per tile: tile_x, tile_y, px, py
-//   where px/py is the tile's top-left corner in screen pixels.
-//   project writes 2 numbers: world pixel x/y at the given zoom.
-//   unproject writes 2 numbers: lon, lat in degrees.
+// Buffer contract (typed arrays in WASM memory, owned by JS):
+//   project/unproject write 2 f64: world pixels / lon,lat degrees.
+//   visible_tiles writes 4 f64 per tile: tile_x, tile_y, px, py where
+//   px/py is the tile's top-left corner in screen pixels.
+//   project_batch/unproject_batch/to_screen transform f64 coordinate
+//   pairs in place and return the pair count.
+//   cluster_keys writes one f64 cell key per (x,y) pair.
+//   heat_splat reads (x,y,weight) f64 triples and accumulates into a
+//   host-zeroed f32 grid, returning the max cell value; wts is f64
+//   scratch of at least 2 * (2 * ceil(radius * 1.5) + 1) entries.
+//
+// Rebuild (Blood 0.0.23, pinned in workspace.blood; --opt z keeps the
+// payload inside the 30 KiB gzip budget at equal measured speed):
+//   blood build core --target wasm32-unknown-unknown --release \
+//     --opt z --emit cdylib -o demo/core.wasm
 
 const PI: f64 = 3.141592653589793
 const TILE: f64 = 256.0
@@ -25,21 +35,22 @@ priv fn world_size(zoom: f64) -> f64 {
     TILE * std.f64.pow(2.0, zoom)
 }
 
-priv fn merc_x(lon: f64, zoom: f64) -> f64 {
-    (lon + 180.0) / 360.0 * world_size(zoom)
+priv fn merc_x(lon: f64, size: f64) -> f64 {
+    (lon + 180.0) / 360.0 * size
 }
 
-priv fn merc_y(lat: f64, zoom: f64) -> f64 {
+priv fn merc_y(lat: f64, size: f64) -> f64 {
     let c = clamp(lat, -MAX_LAT, MAX_LAT)
     let s = std.f64.sin(c * PI / 180.0)
-    (0.5 - std.f64.ln((1.0 + s) / (1.0 - s)) / (4.0 * PI)) * world_size(zoom)
+    (0.5 - std.f64.ln((1.0 + s) / (1.0 - s)) / (4.0 * PI)) * size
 }
 
 @export("project")
 pub fn project(lon: f64, lat: f64, zoom: f64, mut buf: [f64]) -> i32 {
     if buf.len() < 2 { return -1 }
-    buf[0] = merc_x(lon, zoom)
-    buf[1] = merc_y(lat, zoom)
+    let size = world_size(zoom)
+    buf[0] = merc_x(lon, size)
+    buf[1] = merc_y(lat, size)
     0
 }
 
@@ -66,8 +77,9 @@ pub fn visible_tiles(
     height: f64,
     mut buf: [f64]
 ) -> i32 {
-    let cx = merc_x(lon, zoom)
-    let cy = merc_y(lat, zoom)
+    let size = world_size(zoom)
+    let cx = merc_x(lon, size)
+    let cy = merc_y(lat, size)
     let left = cx - width / 2.0
     let top = cy - height / 2.0
     let n = std.f64.pow(2.0, zoom)
@@ -95,4 +107,121 @@ pub fn visible_tiles(
         ty += 1.0
     }
     count
+}
+
+// Batch project: (lon,lat) pairs -> world pixels at zoom, in place.
+// One call for a whole GeoJSON ring instead of one call per vertex.
+@export("project_batch")
+pub fn project_batch(mut buf: [f64], zoom: f64) -> i32 {
+    let size = world_size(zoom)
+    let n = buf.len() / 2
+    for i in 0..n {
+        buf[i * 2] = merc_x(buf[i * 2], size)
+        buf[i * 2 + 1] = merc_y(buf[i * 2 + 1], size)
+    }
+    n.to_i32()
+}
+
+@export("unproject_batch")
+pub fn unproject_batch(mut buf: [f64], zoom: f64) -> i32 {
+    let size = world_size(zoom)
+    let n = buf.len() / 2
+    for i in 0..n {
+        let x = buf[i * 2]
+        let y = buf[i * 2 + 1]
+        buf[i * 2] = x / size * 360.0 - 180.0
+        let t = PI - 2.0 * PI * y / size
+        buf[i * 2 + 1] = 180.0 / PI * std.f64.atan(0.5 * (std.f64.exp(t) - std.f64.exp(-t)))
+    }
+    n.to_i32()
+}
+
+// Batch (lon,lat) pairs -> screen pixels for a viewport centred on
+// (clon,clat) at integer zoom with fractional-zoom scale, in place.
+// This is the per-frame GeoJSON/cluster/heatmap projection path.
+@export("to_screen")
+pub fn to_screen(mut buf: [f64], clon: f64, clat: f64, zoom: f64, scale: f64, w: f64, h: f64) -> i32 {
+    let size = world_size(zoom)
+    let cx = merc_x(clon, size)
+    let cy = merc_y(clat, size)
+    let n = buf.len() / 2
+    for i in 0..n {
+        buf[i * 2] = w / 2.0 + (merc_x(buf[i * 2], size) - cx) * scale
+        buf[i * 2 + 1] = h / 2.0 + (merc_y(buf[i * 2 + 1], size) - cy) * scale
+    }
+    n.to_i32()
+}
+
+// Cluster grid binning: one packed cell key per screen-space (x,y)
+// pair, (cell_x + 2^25) * 2^26 + (cell_y + 2^25), exact in f64 for
+// |cell| < 2^25 (always true for screen pixels). The host groups
+// points by key; members/centroids stay in JS where the objects live.
+@export("cluster_keys")
+pub fn cluster_keys(pts: [f64], radius: f64, mut keys: [f64]) -> i32 {
+    let n = pts.len() / 2
+    if keys.len() < n { return -1 }
+    for i in 0..n {
+        let cx = (pts[i * 2] / radius).floor() + 33554432.0
+        let cy = (pts[i * 2 + 1] / radius).floor() + 33554432.0
+        keys[i] = cx * 67108864.0 + cy
+    }
+    n.to_i32()
+}
+
+// Gaussian heat splat into a host-zeroed f32 grid (gw*gh). Separable:
+// exp is evaluated only for the row/column weights (2*reach each),
+// the inner loop is multiply-add. Cells below 0.001 are skipped, as
+// in the JS reference. Returns the max cell value, or -1 if the wts
+// scratch slice is too small.
+@export("heat_splat")
+pub fn heat_splat(pts: [f64], mut grid: [f32], gw: f64, gh: f64, radius: f64, mut wts: [f64]) -> f64 {
+    let sigma = radius / 2.0
+    let reach = (radius * 1.5).ceil()
+    let denom = 2.0 * sigma * sigma
+    let w = gw.to_i64()
+    let span = (2.0 * reach + 1.0).to_u64()
+    if wts.len() < span * 2 { return -1.0 }
+    let maxv: f64 = 0.0
+    let n = pts.len() / 3
+    for p in 0..n {
+        let cx = pts[p * 3]
+        let cy = pts[p * 3 + 1]
+        let wt = pts[p * 3 + 2]
+        if wt <= 0.0 { continue }
+        let y0 = std.f64.max(0.0, (cy - reach).floor()).to_i64()
+        let y1 = std.f64.min(gh - 1.0, (cy + reach).floor()).to_i64()
+        let x0 = std.f64.max(0.0, (cx - reach).floor()).to_i64()
+        let x1 = std.f64.min(gw - 1.0, (cx + reach).floor()).to_i64()
+        if x1 < x0 || y1 < y0 { continue }
+        let y = y0
+        while y <= y1 {
+            let dy = y.to_f64() - cy
+            wts[(y - y0).to_u64()] = std.f64.exp(-dy * dy / denom)
+            y += 1
+        }
+        let x = x0
+        while x <= x1 {
+            let dx = x.to_f64() - cx
+            wts[span + (x - x0).to_u64()] = std.f64.exp(-dx * dx / denom)
+            x += 1
+        }
+        let yy = y0
+        while yy <= y1 {
+            let wy = wt * wts[(yy - y0).to_u64()]
+            let row = (yy * w).to_u64()
+            let xx = x0
+            while xx <= x1 {
+                let v = wy * wts[span + (xx - x0).to_u64()]
+                if v >= 0.001 {
+                    let idx = row + xx.to_u64()
+                    let nv = grid[idx].to_f64() + v
+                    grid[idx] = nv.to_f32()
+                    if nv > maxv { maxv = nv }
+                }
+                xx += 1
+            }
+            yy += 1
+        }
+    }
+    maxv
 }

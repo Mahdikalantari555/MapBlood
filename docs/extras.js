@@ -150,32 +150,78 @@ export function csvToGeoJSON(text, options = {}) {
 }
 
 // ------------------------------------------------- clustering / heat
+// Blood-core batch helpers. `core` is the object from loadCore();
+// older core.wasm builds lack cluster_keys/heat_splat, in which case
+// these return null and the JS implementations below are used.
+function coreClusterKeys(core, xy, radius) {
+  const ex = core?.exports;
+  if (typeof ex?.cluster_keys !== 'function' || !core.scratch) return null;
+  const n = xy.length / 2, keys = new Float64Array(n);
+  const p = core.scratch(xy.byteLength + keys.byteLength + 64);
+  new Float64Array(ex.memory.buffer, p, xy.length).set(xy);
+  const kPtr = p + xy.byteLength + 64;
+  ex.cluster_keys(p, xy.length, radius, kPtr, n);
+  keys.set(new Float64Array(ex.memory.buffer, kPtr, n));
+  return keys;
+}
+
+function coreHeatSplat(core, pts, gw, gh, radius) {
+  const ex = core?.exports;
+  if (typeof ex?.heat_splat !== 'function' || !core.scratch) return null;
+  const gridBytes = gw * gh * 4;
+  const wts = 2 * (2 * Math.ceil(radius * 1.5) + 1);
+  const align8 = n => (n + 7) & ~7;
+  const gOff = align8(pts.byteLength + 64), wOff = align8(gOff + gridBytes + 64);
+  const p = core.scratch(wOff + wts * 8);
+  new Float64Array(ex.memory.buffer, p, pts.length).set(pts);
+  new Float32Array(ex.memory.buffer, p + gOff, gw * gh).fill(0);
+  const max = ex.heat_splat(p, pts.length, p + gOff, gw * gh, gw, gh, radius, p + wOff, wts);
+  return { data: new Float32Array(ex.memory.buffer, p + gOff, gw * gh).slice(), max };
+}
+
+// Packed grid-cell key, identical to the Blood core's cluster_keys.
+const cellKey = (x, y, radius) =>
+  (Math.floor(x / radius) + 33554432) * 67108864 + Math.floor(y / radius) + 33554432;
+
 // Grid clustering in screen space. `project(lon, lat)` returns screen
 // pixels (map.lonLatToScreen). Points falling in the same `radius`
 // cell become one cluster at their centroid; cells with fewer than
 // `minPoints` points stay individual. Re-run on view change (the
-// layer helper below does that automatically).
+// layer helper below does that automatically). Pass
+// options.batchProject (Float64Array pairs -> screen pairs, in
+// place) and options.core to project/bin in the Blood core instead
+// of one JS call per point.
 export function clusterPoints(points, project, options = {}) {
   const radius = options.radius ?? 60;
   const minPoints = options.minPoints ?? 2;
   if (!Number.isFinite(radius) || radius <= 0) throw new TypeError('radius must be positive');
   const cells = new Map();
-  for (const point of points) {
-    const [x, y] = project(point.lon, point.lat);
-    const key = `${Math.floor(x / radius)},${Math.floor(y / radius)}`;
-    if (!cells.has(key)) cells.set(key, []);
-    cells.get(key).push({ ...point, x, y });
+  const add = (point, x, y, key) => {
+    const member = { ...point, x, y };
+    const arr = cells.get(key);
+    if (arr) arr.push(member); else cells.set(key, [member]);
+  };
+  if (options.batchProject) {
+    const pairs = new Float64Array(points.length * 2);
+    points.forEach((p, i) => { pairs[i * 2] = p.lon; pairs[i * 2 + 1] = p.lat; });
+    options.batchProject(pairs);
+    const keys = coreClusterKeys(options.core, pairs, radius);
+    points.forEach((p, i) => add(p, pairs[i * 2], pairs[i * 2 + 1],
+      keys ? keys[i] : cellKey(pairs[i * 2], pairs[i * 2 + 1], radius)));
+  } else {
+    for (const point of points) {
+      const [x, y] = project(point.lon, point.lat);
+      add(point, x, y, cellKey(x, y, radius));
+    }
   }
   const clusters = [];
   for (const members of cells.values()) {
     if (members.length >= minPoints) {
-      clusters.push({
-        isCluster: true, count: members.length, points: members,
-        lon: members.reduce((s, p) => s + p.lon, 0) / members.length,
-        lat: members.reduce((s, p) => s + p.lat, 0) / members.length,
-        x: members.reduce((s, p) => s + p.x, 0) / members.length,
-        y: members.reduce((s, p) => s + p.y, 0) / members.length
-      });
+      let lon = 0, lat = 0, x = 0, y = 0;
+      for (const p of members) { lon += p.lon; lat += p.lat; x += p.x; y += p.y; }
+      const n = members.length;
+      clusters.push({ isCluster: true, count: n, points: members,
+        lon: lon / n, lat: lat / n, x: x / n, y: y / n });
     } else {
       for (const p of members)
         clusters.push({ isCluster: false, count: 1, points: [p], ...p });
@@ -184,7 +230,9 @@ export function clusterPoints(points, project, options = {}) {
   return clusters;
 }
 
-// Gaussian-splat heat intensity grid in screen space.
+// Gaussian-splat heat intensity grid in screen space. Separable:
+// exp is evaluated only for row/column weights. Pass
+// options.batchProject + options.core to splat in the Blood core.
 export function heatmapIntensity(points, project, options = {}) {
   const { width, height } = options;
   const radius = Math.min(80, Math.max(2, options.radius ?? 25));
@@ -192,22 +240,45 @@ export function heatmapIntensity(points, project, options = {}) {
     throw new TypeError('heatmap width/height must be positive integers');
   const weightOf = typeof options.weight === 'function' ? options.weight
     : p => Number(p.properties?.[options.weight]) || 1;
+  // Screen-space (x, y, weight) triples, projected in batch if possible.
+  const pts = new Float64Array(points.length * 3);
+  if (options.batchProject) {
+    const pairs = new Float64Array(points.length * 2);
+    points.forEach((p, i) => { pairs[i * 2] = p.lon; pairs[i * 2 + 1] = p.lat; });
+    options.batchProject(pairs);
+    points.forEach((p, i) => {
+      pts[i * 3] = pairs[i * 2]; pts[i * 3 + 1] = pairs[i * 2 + 1]; pts[i * 3 + 2] = weightOf(p);
+    });
+  } else {
+    points.forEach((p, i) => {
+      const [x, y] = project(p.lon, p.lat);
+      pts[i * 3] = x; pts[i * 3 + 1] = y; pts[i * 3 + 2] = weightOf(p);
+    });
+  }
+  const coreResult = coreHeatSplat(options.core, pts, width, height, radius);
+  if (coreResult) return { ...coreResult, width, height };
   const data = new Float32Array(width * height);
-  const sigma = radius / 2, reach = Math.ceil(radius * 1.5);
+  const sigma = radius / 2, reach = Math.ceil(radius * 1.5), denom = 2 * sigma * sigma;
+  const wy = new Float64Array(2 * reach + 1), wx = new Float64Array(2 * reach + 1);
   let max = 0;
-  for (const point of points) {
-    const [cx, cy] = project(point.lon, point.lat);
-    const w = weightOf(point);
+  for (let p = 0; p < points.length; p++) {
+    const cx = pts[p * 3], cy = pts[p * 3 + 1], w = pts[p * 3 + 2];
     if (!(w > 0)) continue;
-    for (let y = Math.max(0, Math.floor(cy - reach)); y <= Math.min(height - 1, cy + reach); y++)
-      for (let x = Math.max(0, Math.floor(cx - reach)); x <= Math.min(width - 1, cx + reach); x++) {
-        const d2 = (x - cx) ** 2 + (y - cy) ** 2;
-        const v = w * Math.exp(-d2 / (2 * sigma * sigma));
+    const y0 = Math.max(0, Math.floor(cy - reach)), y1 = Math.min(height - 1, Math.floor(cy + reach));
+    const x0 = Math.max(0, Math.floor(cx - reach)), x1 = Math.min(width - 1, Math.floor(cx + reach));
+    if (x1 < x0 || y1 < y0) continue;
+    for (let y = y0; y <= y1; y++) wy[y - y0] = Math.exp(-((y - cy) ** 2) / denom);
+    for (let x = x0; x <= x1; x++) wx[x - x0] = Math.exp(-((x - cx) ** 2) / denom);
+    for (let y = y0; y <= y1; y++) {
+      const rowW = w * wy[y - y0], row = y * width;
+      for (let x = x0; x <= x1; x++) {
+        const v = rowW * wx[x - x0];
         if (v < 0.001) continue;
-        const i = y * width + x;
+        const i = row + x;
         data[i] += v;
         if (data[i] > max) max = data[i];
       }
+    }
   }
   return { data, max, width, height };
 }
@@ -219,6 +290,28 @@ export function heatColor(q) {
   const i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
   const rgb = stops[i].map((c, k) => Math.round(c + (stops[i + 1][k] - c) * f));
   return [...rgb, Math.round(255 * Math.min(1, q * 1.6))];
+}
+
+// Whole-grid heat ramp to RGBA bytes via a 256-entry LUT (measured
+// faster than a WASM ramp once copy-in/out is counted).
+export function heatRamp(grid, max, opacity = 0.75) {
+  const image = new Uint8ClampedArray(grid.length * 4);
+  if (!max) return image;
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const [r, g, b, a] = heatColor(i / 255);
+    lut.set([r, g, b, Math.round(a * opacity)], i * 4);
+  }
+  const scale = 255 / max;
+  for (let i = 0; i < grid.length; i++) {
+    const g = grid[i];
+    if (!g) continue;
+    let q = (g * scale + 0.5) | 0; if (q > 255) q = 255;
+    const src = q * 4, dst = i * 4;
+    image[dst] = lut[src]; image[dst + 1] = lut[src + 1];
+    image[dst + 2] = lut[src + 2]; image[dst + 3] = lut[src + 3];
+  }
+  return image;
 }
 
 // ------------------------------------------------------ measurement
@@ -646,7 +739,9 @@ export function addClusterLayer(map, data, options = {}) {
   let current = [];
   const handle = pointLayer(map, data, options, (ctx, w, h, state) => {
     current = clusterPoints(state.points,
-      (lon, lat) => map.lonLatToScreen(lon, lat), options);
+      (lon, lat) => map.lonLatToScreen(lon, lat),
+      { ...options, core: map.core,
+        batchProject: map.lonLatToScreenBatch ? pairs => map.lonLatToScreenBatch(pairs) : undefined });
     for (const c of current) {
       if (c.x < -40 || c.y < -40 || c.x > w + 40 || c.y > h + 40) continue;
       const r = c.isCluster ? Math.min(26, 13 + Math.log10(c.count) * 8) : (options.pointRadius ?? 5);
@@ -683,15 +778,16 @@ export function addHeatmapLayer(map, data, options = {}) {
     const gw = Math.max(1, Math.round(w * scale)), gh = Math.max(1, Math.round(h * scale));
     const { data: grid, max } = heatmapIntensity(state.points,
       (lon, lat) => { const [x, y] = map.lonLatToScreen(lon, lat); return [x * scale, y * scale]; },
-      { width: gw, height: gh, radius: (options.radius ?? 28) * scale, weight: options.weight });
+      { width: gw, height: gh, radius: (options.radius ?? 28) * scale, weight: options.weight,
+        core: map.core,
+        batchProject: map.lonLatToScreenBatch ? pairs => {
+          map.lonLatToScreenBatch(pairs);
+          for (let i = 0; i < pairs.length; i++) pairs[i] *= scale;
+          return pairs;
+        } : undefined });
     if (!max) return;
     const image = ctx.createImageData(gw, gh);
-    const opacity = options.opacity ?? 0.75;
-    for (let i = 0; i < grid.length; i++) {
-      if (!grid[i]) continue;
-      const [r, g, b, a] = heatColor(grid[i] / max);
-      image.data.set([r, g, b, Math.round(a * opacity)], i * 4);
-    }
+    image.data.set(heatRamp(grid, max, options.opacity ?? 0.75));
     const off = document.createElement('canvas');
     off.width = gw; off.height = gh;
     off.getContext('2d').putImageData(image, 0, 0);
