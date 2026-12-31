@@ -286,7 +286,7 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 
 ## Optional 3D globe and elevation surface
 
-The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, an in-memory regular elevation grid, and lazy COG DEM loading through the optional `geotiff` adapter. The base globe's land/ocean colouring is stylised, not a real geographic basemap; the DEM grid is rendered as a spherical surface patch.
+The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, an in-memory regular elevation grid, and lazy COG DEM loading through the optional `geotiff` adapter. The base globe's land/ocean colouring is stylised until `loadTexture(url)` applies a CORS-accessible equirectangular image; `clearTexture()` restores the stylised surface. The DEM grid is rendered as a spherical surface patch.
 
 ```js
 const globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });
