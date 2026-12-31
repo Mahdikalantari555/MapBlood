@@ -286,18 +286,18 @@ Set `syncUrl: true` to keep centre and zoom in a `mapblood` query parameter. Cal
 
 ## Optional 3D globe and elevation surface
 
-The 3D renderer is loaded only when requested and uses a separate canvas so it does not replace the map's existing WebGL context. It supports pointer-drag rotation, wheel zoom, an in-memory regular elevation grid, and lazy COG DEM loading through the optional `geotiff` adapter. The base globe's land/ocean colouring is stylised until `loadTexture(url)` applies a CORS-accessible equirectangular image; `clearTexture()` restores the stylised surface. The DEM grid is rendered as a spherical surface patch.
+The optional 3D renderer is loaded only when requested and uses a separate canvas. `createGlobe(canvas, { mode: 'globe' })` creates a rotatable globe; `create3DView(canvas, { mode: 'planar' })` creates a planar terrain scene. Both support pointer rotation and wheel zoom. `setMode('globe'|'planar')` switches the current view. Globe imagery accepts a CORS-accessible 2:1 equirectangular image via `loadTexture(url)`; `clearTexture()` restores the stylised surface. Planar terrain uses a local normalized XY extent with display-only vertical exaggeration.
 
 ```js
-const globe = await map.createGlobe(document.querySelector('#globe'), { elevationScale: 0.00002 });
+const globe = await map.createGlobe(document.querySelector('#globe'), { mode: 'globe', elevationScale: 0.00002 });
 globe.setElevationGrid({ width: 3, height: 3, bounds: [48.0, 30.7, 48.5, 31.2], values: [12,18,10,20,45,22,9,16,11] });
 // Or load an EPSG:4326 COG DEM (HTTP range/CORS access required):
 await globe.loadTexture('https://example.org/equirectangular-earth.jpg'); // 2:1 image, CORS required
 const dem = await globe.loadCOGDEM({ url: 'https://example.org/dem.tif', maxSize: 256 });
-console.log(dem.min, dem.max, dem.renderedCells);
+console.log(dem.min, dem.max, dem.renderedCells, dem.lodLevels);\n// Switch to planar 3D terrain using the same loaded DEM:\nglobe.setMode('planar');\n// Or create a dedicated planar scene:\n// const terrain = await map.create3DView(terrainCanvas, { mode: 'planar', elevationScale: 0.18 });
 // Remove the imagery layer when no longer needed:
 // globe.clearTexture();
 // Later: globe.dispose();
 ```
 
-`globe.loadCOGDEM({ url, band?, maxSize? })` loads a geographic EPSG:4326 COG, downsamples it to at most 256×256, and returns source/preview dimensions and the elevation range. NoData cells are excluded from terrain triangles rather than interpolated; metadata reports valid vertices and rendered cells. COG DEMs enable a CPU-generated hillshade by default (45° light altitude, 315° azimuth); pass `hillshade: false` or override `lightAzimuth` / `lightAltitude`. Projected DEM reprojection and larger tiled terrain are not supported yet. Elevation values use the input DEM's linear units; `elevationScale` controls visual exaggeration. `map.destroy()` also disposes all globe views created by that map. Projected DEM reprojection, terrain LOD, hillshade, and 2D/3D camera synchronisation remain pending.
+`globe.loadCOGDEM({ url, band?, maxSize? })` loads a geographic EPSG:4326 COG, downsamples it to at most 256×256, and returns source/preview dimensions and the elevation range. NoData cells are excluded from terrain triangles rather than interpolated; metadata reports valid vertices and rendered cells. COG DEMs enable a CPU-generated hillshade by default (45° light altitude, 315° azimuth); pass `hillshade: false` or override `lightAzimuth` / `lightAltitude`. Projected DEM reprojection and tiled terrain streaming are not supported yet. DEMs are bounded to 256×256 by default and produce four mesh LOD levels (grid strides 1, 2, 4 and 8), selected by camera distance. NoData regions are excluded from every LOD mesh. In planar mode, height is normalized to the loaded data range before applying `elevationScale`; this is visual exaggeration, not a physical vertical unit. In globe mode, elevation values use the input DEM's linear units and `elevationScale` controls radial exaggeration. `map.destroy()` also disposes all 3D views created by that map.
